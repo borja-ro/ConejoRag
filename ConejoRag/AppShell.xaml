@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<Shell xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+       xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+       xmlns:views="clr-namespace:ConejoRag.Views"
+       xmlns:local="clr-namespace:ConejoRag"
+       x:Class="ConejoRag.AppShell">
+
+    <!--
+        Navegación principal por pestañas.
+        Cada Tab alberga una ShellContent que instancia la página correspondiente
+        mediante inyección de dependencias (el Shell usa el DI container de MAUI).
+    -->
+    <TabBar>
+
+        <Tab Title="Workspaces">
+            <ShellContent ContentTemplate="{DataTemplate views:WorkspacesPage}"
+                          Route="Workspaces"/>
+        </Tab>
+
+        <Tab Title="Documentos">
+            <ShellContent ContentTemplate="{DataTemplate views:DocumentsPage}"
+                          Route="Documentos"/>
+        </Tab>
+
+        <Tab Title="Chat">
+            <ShellContent ContentTemplate="{DataTemplate views:ChatPage}"
+                          Route="Chat"/>
+        </Tab>
+
+        <Tab Title="Ajustes">
+            <ShellContent ContentTemplate="{DataTemplate views:SettingsPage}"
+                          Route="Ajustes"/>
+        </Tab>
+
+        <Tab Title="Blazor">
+            <ShellContent ContentTemplate="{DataTemplate local:MainPage}"
+                          Route="Blazor"/>
+        </Tab>
+
+    </TabBar>
+
+</Shell>

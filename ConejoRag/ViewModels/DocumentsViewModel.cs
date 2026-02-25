@@ -1,0 +1,237 @@
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using ConejoRag.Core.Models;
+using ConejoRag.Core.Services;
+
+namespace ConejoRag.ViewModels;
+
+// ViewModel de la pantalla de documentos
+public partial class DocumentsViewModel : ObservableObject
+{
+    private readonly IAnythingLlmService _service;
+    private readonly AppSettings _settings;
+
+    // Lista de documentos vinculados al workspace activo
+    [ObservableProperty]
+    private List<RagDocument> documents = new();
+
+    // Workspace activo (se carga en LoadDocumentsAsync para obtener el nombre)
+    [ObservableProperty]
+    private Workspace? currentWorkspace;
+
+    // Bloquea la UI durante carga de lista
+    [ObservableProperty]
+    private bool isLoading;
+
+    // Indica que hay una subida en curso (permite ver la lista mientras se sube)
+    [ObservableProperty]
+    private bool isUploading;
+
+    // Texto del estado visible bajo el ActivityIndicator
+    [ObservableProperty]
+    private string statusMessage = "";
+
+    // True si hay cualquier operación en curso (para deshabilitar botones)
+    public bool IsBusy => IsLoading || IsUploading;
+
+    public DocumentsViewModel(IAnythingLlmService service, AppSettings settings)
+    {
+        _service = service;
+        _settings = settings;
+    }
+
+    // Propaga IsBusy al cambiar cualquiera de las dos banderas
+    partial void OnIsLoadingChanged(bool value)  => OnPropertyChanged(nameof(IsBusy));
+    partial void OnIsUploadingChanged(bool value) => OnPropertyChanged(nameof(IsBusy));
+
+    // ── Cargar documentos ───────────────────────────────────────────────────
+
+    [RelayCommand]
+    private async Task LoadDocumentsAsync()
+    {
+        var slug = _settings.ActiveWorkspaceSlug;
+        if (string.IsNullOrEmpty(slug))
+        {
+            CurrentWorkspace = null;
+            Documents = new();
+            return;
+        }
+
+        IsLoading = true;
+        StatusMessage = "Cargando documentos…";
+        try
+        {
+            // Obtener nombre del workspace activo (una sola llamada extra, ligera)
+            var workspaces = await _service.GetWorkspacesAsync();
+            CurrentWorkspace = workspaces.FirstOrDefault(w => w.Slug == slug);
+
+            // Obtener documentos del workspace
+            Documents = await _service.GetDocumentsInWorkspaceAsync(slug);
+        }
+        catch (Exception ex)
+        {
+            await Shell.Current.DisplayAlert("Error", $"No se pudieron cargar los documentos:\n{ex.Message}", "OK");
+        }
+        finally
+        {
+            IsLoading = false;
+            StatusMessage = "";
+        }
+    }
+
+    // ── Subir documento ─────────────────────────────────────────────────────
+
+    [RelayCommand]
+    private async Task UploadDocumentAsync()
+    {
+        var slug = _settings.ActiveWorkspaceSlug;
+        if (string.IsNullOrEmpty(slug))
+        {
+            await Shell.Current.DisplayAlert("Aviso", "Selecciona primero un workspace en la pestaña Workspaces.", "OK");
+            return;
+        }
+
+        // Abrir selector de archivos — tipos compatibles con AnythingLLM
+        FileResult? result = null;
+        try
+        {
+            result = await FilePicker.PickAsync(new PickOptions
+            {
+                PickerTitle = "Selecciona un documento",
+                FileTypes = new FilePickerFileType(new Dictionary<DevicePlatform, IEnumerable<string>>
+                {
+                    { DevicePlatform.MacCatalyst, new[] { "public.content", "public.data" } },
+                    { DevicePlatform.iOS,          new[] { "public.content", "public.data" } },
+                    { DevicePlatform.Android,      new[] { "*/*" } }
+                })
+            });
+        }
+        catch (Exception ex)
+        {
+            await Shell.Current.DisplayAlert("Error", $"No se pudo abrir el selector:\n{ex.Message}", "OK");
+            return;
+        }
+
+        if (result == null) return;  // usuario canceló
+
+        IsUploading = true;
+        StatusMessage = $"Subiendo «{result.FileName}»…";
+        try
+        {
+            if (string.IsNullOrEmpty(result.FullPath))
+            {
+                await Shell.Current.DisplayAlert(
+                    "Archivo no compatible",
+                    "No se pudo obtener una ruta local del archivo seleccionado en este dispositivo.",
+                    "OK");
+                return;
+            }
+
+            // Paso 1: subir el archivo al almacenamiento de AnythingLLM
+            var doc = await _service.UploadDocumentAsync(result.FullPath);
+            if (doc == null)
+            {
+                await Shell.Current.DisplayAlert("Error", "No se pudo subir el documento al servidor.", "OK");
+                return;
+            }
+
+            // Paso 2: vincular al workspace actualizando embeddings
+            StatusMessage = "Vinculando al workspace…";
+            bool añadido = await _service.AddDocumentToWorkspaceAsync(slug, doc.Location);
+            if (!añadido)
+            {
+                await Shell.Current.DisplayAlert("Aviso",
+                    $"«{doc.Name}» se subió correctamente pero no se pudo vincular al workspace.\n" +
+                    "Pulsa «🔄 Actualizar» para reintentarlo.", "OK");
+            }
+
+            // Paso 3: recargar la lista para mostrar el nuevo documento
+            await LoadDocumentsAsync();
+        }
+        catch (Exception ex)
+        {
+            await Shell.Current.DisplayAlert("Error", $"Error durante la subida:\n{ex.Message}", "OK");
+        }
+        finally
+        {
+            IsUploading = false;
+            StatusMessage = "";
+        }
+    }
+
+    // ── Eliminar documento del workspace ────────────────────────────────────
+
+    [RelayCommand]
+    private async Task RemoveDocumentAsync(RagDocument? document)
+    {
+        if (document == null) return;
+
+        var slug = _settings.ActiveWorkspaceSlug;
+        if (string.IsNullOrEmpty(slug)) return;
+
+        bool confirmar = await Shell.Current.DisplayAlert(
+            "Quitar documento",
+            $"¿Quitar «{document.Name}» del workspace?\n(El archivo permanece en el servidor.)",
+            "Quitar", "Cancelar");
+        if (!confirmar) return;
+
+        IsLoading = true;
+        StatusMessage = "Eliminando…";
+        try
+        {
+            bool ok = await _service.RemoveDocumentFromWorkspaceAsync(slug, document.Location);
+            if (ok)
+                await LoadDocumentsAsync();
+            else
+                await Shell.Current.DisplayAlert("Error", "No se pudo quitar el documento.", "OK");
+        }
+        catch (Exception ex)
+        {
+            await Shell.Current.DisplayAlert("Error", $"Error al eliminar:\n{ex.Message}", "OK");
+        }
+        finally
+        {
+            IsLoading = false;
+            StatusMessage = "";
+        }
+    }
+
+    // ── Actualizar embeddings ───────────────────────────────────────────────
+
+    // Fuerza la re-indexación de todos los documentos del workspace.
+    // Útil cuando se han subido documentos manualmente o hay inconsistencias.
+    [RelayCommand]
+    private async Task UpdateEmbeddingsAsync()
+    {
+        var slug = _settings.ActiveWorkspaceSlug;
+        if (string.IsNullOrEmpty(slug)) return;
+
+        if (!Documents.Any())
+        {
+            await Shell.Current.DisplayAlert("Aviso", "No hay documentos en el workspace.", "OK");
+            return;
+        }
+
+        IsLoading = true;
+        StatusMessage = "Actualizando embeddings…";
+        try
+        {
+            var locations = Documents.Select(d => d.Location).Where(l => !string.IsNullOrEmpty(l)).ToList();
+            bool ok = await _service.UpdateEmbeddingsAsync(slug, locations);
+
+            if (ok)
+                await Shell.Current.DisplayAlert("Listo", "Embeddings actualizados correctamente.", "OK");
+            else
+                await Shell.Current.DisplayAlert("Error", "No se pudieron actualizar los embeddings.", "OK");
+        }
+        catch (Exception ex)
+        {
+            await Shell.Current.DisplayAlert("Error", $"Error:\n{ex.Message}", "OK");
+        }
+        finally
+        {
+            IsLoading = false;
+            StatusMessage = "";
+        }
+    }
+}

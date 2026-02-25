@@ -1,0 +1,220 @@
+@page "/settings"
+@inject IAnythingLlmService Service
+@inject AppSettings AppSettings
+@inject ISnackbar Snackbar
+
+<MudText Typo="Typo.h5" Class="mb-4">Ajustes</MudText>
+
+<!-- Sección: Servidor -->
+<MudText Typo="Typo.caption" Class="mud-text-secondary mb-1" Style="font-weight:600;letter-spacing:0.08em">
+    SERVIDOR
+</MudText>
+<MudPaper Elevation="2" Class="pa-4 mb-4">
+    <MudTextField @bind-Value="url"
+                  Label="URL de AnythingLLM"
+                  Placeholder="http://localhost:3001"
+                  Variant="Variant.Outlined"
+                  Disabled="isBusy"
+                  Class="mb-3" />
+    <MudTextField @bind-Value="apiKey"
+                  Label="API Key"
+                  Placeholder="Pega tu API key aquí"
+                  InputType="InputType.Password"
+                  Variant="Variant.Outlined"
+                  Disabled="isBusy" />
+    <MudText Typo="Typo.caption" Class="mud-text-secondary mt-1">
+        Se almacena cifrada con SecureStorage.
+    </MudText>
+</MudPaper>
+
+<!-- Sección: Workspace activo -->
+<MudText Typo="Typo.caption" Class="mud-text-secondary mb-1" Style="font-weight:600;letter-spacing:0.08em">
+    WORKSPACE ACTIVO
+</MudText>
+<MudPaper Elevation="2" Class="pa-4 mb-4">
+    <MudSelect T="Workspace"
+               @bind-Value="selectedWorkspace"
+               Label="Workspace"
+               Variant="Variant.Outlined"
+               Disabled="isBusy"
+               ToStringFunc="@(ws => ws?.Name ?? "Selecciona un workspace…")">
+        @foreach (var ws in availableWorkspaces)
+        {
+            <MudSelectItem T="Workspace" Value="ws">@ws.Name</MudSelectItem>
+        }
+    </MudSelect>
+</MudPaper>
+
+<!-- Sección: System Prompt -->
+<MudText Typo="Typo.caption" Class="mud-text-secondary mb-1" Style="font-weight:600;letter-spacing:0.08em">
+    SYSTEM PROMPT
+</MudText>
+<MudPaper Elevation="2" Class="pa-4 mb-4">
+    <MudTextField @bind-Value="systemPrompt"
+                  Label="Instrucciones del sistema para el modelo"
+                  Placeholder="Eres un asistente útil."
+                  Variant="Variant.Outlined"
+                  Lines="4"
+                  Disabled="isBusy" />
+    <MudText Typo="Typo.caption" Class="mud-text-secondary mt-1">
+        Se aplica al workspace activo al guardar.
+    </MudText>
+</MudPaper>
+
+<!-- Botones de acción -->
+<MudGrid Class="mb-3">
+    <MudItem xs="6">
+        <MudButton Variant="Variant.Filled"
+                   Color="Color.Primary"
+                   FullWidth="true"
+                   Disabled="isBusy"
+                   OnClick="SaveSettings">
+            💾 Guardar
+        </MudButton>
+    </MudItem>
+    <MudItem xs="6">
+        <MudButton Variant="Variant.Filled"
+                   FullWidth="true"
+                   Disabled="isBusy"
+                   Style="background-color:#455A64;color:white"
+                   OnClick="TestConnection">
+            🔌 Test conexión
+        </MudButton>
+    </MudItem>
+</MudGrid>
+
+<!-- Indicadores de estado -->
+@if (isTesting)
+{
+    <MudStack Row="true" AlignItems="AlignItems.Center" Class="mb-2">
+        <MudProgressCircular Size="Size.Small" Indeterminate="true" />
+        <MudText Typo="Typo.body2" Class="mud-text-secondary">Probando conexión…</MudText>
+    </MudStack>
+}
+
+@if (isLoading)
+{
+    <MudStack Row="true" AlignItems="AlignItems.Center" Class="mb-2">
+        <MudProgressCircular Size="Size.Small" Indeterminate="true" />
+        <MudText Typo="Typo.body2" Class="mud-text-secondary">Guardando ajustes…</MudText>
+    </MudStack>
+}
+
+@if (!string.IsNullOrEmpty(connectionStatus))
+{
+    <MudAlert Severity="@(connectionOk ? Severity.Success : Severity.Error)" Class="mt-2">
+        @connectionStatus
+    </MudAlert>
+}
+
+@code {
+    private string url = "";
+    private string apiKey = "";
+    private string systemPrompt = "";
+    private List<Workspace> availableWorkspaces = new();
+    private Workspace? selectedWorkspace;
+
+    private bool isLoading;
+    private bool isTesting;
+    private string connectionStatus = "";
+    private bool connectionOk;
+
+    private bool isBusy => isLoading || isTesting;
+
+    protected override async Task OnInitializedAsync()
+        => await LoadSettings();
+
+    private async Task LoadSettings()
+    {
+        isLoading = true;
+        StateHasChanged();
+        try
+        {
+            url          = Preferences.Get("anythingllm_url",          "http://localhost:3001");
+            systemPrompt = Preferences.Get("anythingllm_systemprompt", "Eres un asistente útil.");
+            apiKey       = await SecureStorage.GetAsync("anythingllm_apikey") ?? "";
+
+            availableWorkspaces = await Service.GetWorkspacesAsync();
+            selectedWorkspace   = availableWorkspaces
+                .FirstOrDefault(w => w.Slug == AppSettings.ActiveWorkspaceSlug);
+        }
+        catch (Exception ex)
+        {
+            Snackbar.Add($"Error al cargar ajustes: {ex.Message}", Severity.Error);
+        }
+        finally
+        {
+            isLoading = false;
+        }
+    }
+
+    private async Task SaveSettings()
+    {
+        if (!Uri.TryCreate(url, UriKind.Absolute, out _))
+        {
+            Snackbar.Add("La URL debe tener formato http://... o https://...", Severity.Error);
+            return;
+        }
+
+        isLoading = true;
+        StateHasChanged();
+        try
+        {
+            Preferences.Set("anythingllm_url",          url);
+            Preferences.Set("anythingllm_systemprompt", systemPrompt);
+            await SecureStorage.SetAsync("anythingllm_apikey", apiKey);
+
+            AppSettings.AnythingLlmUrl    = url;
+            AppSettings.AnythingLlmApiKey = apiKey;
+            AppSettings.SystemPrompt      = systemPrompt;
+
+            if (selectedWorkspace != null)
+                AppSettings.ActiveWorkspaceSlug = selectedWorkspace.Slug;
+
+            if (!string.IsNullOrEmpty(AppSettings.ActiveWorkspaceSlug))
+                await Service.UpdateWorkspaceAsync(AppSettings.ActiveWorkspaceSlug, systemPrompt: systemPrompt);
+
+            Snackbar.Add("Ajustes guardados correctamente.", Severity.Success);
+        }
+        catch (Exception ex)
+        {
+            Snackbar.Add($"No se pudo guardar: {ex.Message}", Severity.Error);
+        }
+        finally
+        {
+            isLoading = false;
+        }
+    }
+
+    private async Task TestConnection()
+    {
+        isTesting        = true;
+        connectionStatus = "";
+        StateHasChanged();
+
+        var urlOriginal    = AppSettings.AnythingLlmUrl;
+        var apiKeyOriginal = AppSettings.AnythingLlmApiKey;
+        try
+        {
+            AppSettings.AnythingLlmUrl    = url;
+            AppSettings.AnythingLlmApiKey = apiKey;
+
+            bool ok = await Service.TestConnectionAsync();
+            connectionOk     = ok;
+            connectionStatus = ok
+                ? "✅ Conectado — AnythingLLM responde correctamente"
+                : "❌ Sin conexión — verifica la URL y la API key";
+        }
+        catch (Exception ex)
+        {
+            connectionOk     = false;
+            connectionStatus = $"❌ Error: {ex.Message}";
+        }
+        finally
+        {
+            AppSettings.AnythingLlmUrl    = urlOriginal;
+            AppSettings.AnythingLlmApiKey = apiKeyOriginal;
+            isTesting = false;
+        }
+    }
+}

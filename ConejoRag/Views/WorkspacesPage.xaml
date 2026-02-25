@@ -1,0 +1,121 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             xmlns:vm="clr-namespace:ConejoRag.ViewModels"
+             x:Class="ConejoRag.Views.WorkspacesPage"
+             x:Name="ThisPage"
+             Title="Workspaces">
+
+    <!--
+        Layout principal: área de creación arriba, lista abajo
+    -->
+    <Grid RowDefinitions="Auto, Auto, *">
+
+        <!-- ── Área de creación ─────────────────────────────────────────── -->
+        <Border Grid.Row="0"
+                Margin="12,12,12,4"
+                Padding="12,8"
+                StrokeShape="RoundRectangle 10"
+                Stroke="{AppThemeBinding Light=#E0E0E0, Dark=#3A3A3A}"
+                BackgroundColor="{AppThemeBinding Light=#F8F8F8, Dark=#1E1E1E}">
+            <Grid ColumnDefinitions="*, Auto" ColumnSpacing="8">
+
+                <Entry Grid.Column="0"
+                       Placeholder="Nombre del nuevo workspace"
+                       Text="{Binding NewWorkspaceName}"
+                       ReturnCommand="{Binding CreateWorkspaceCommand}"
+                       ClearButtonVisibility="WhileEditing"/>
+
+                <Button Grid.Column="1"
+                        Text="Crear"
+                        Command="{Binding CreateWorkspaceCommand}"
+                        IsEnabled="{Binding IsLoading, Converter={StaticResource InverseBool}}"/>
+            </Grid>
+        </Border>
+
+        <!-- Aviso inline de conectividad (sin popup modal) -->
+        <Border Grid.Row="1"
+                IsVisible="{Binding HasConnectionError}"
+                Margin="12,4,12,0"
+                Padding="10,8"
+                StrokeShape="RoundRectangle 8"
+                Stroke="#EF5350"
+                BackgroundColor="{AppThemeBinding Light=#FFEBEE, Dark=#7F0000}">
+            <Label Text="{Binding ConnectionError}"
+                   FontSize="12"
+                   TextColor="{AppThemeBinding Light=#B71C1C, Dark=White}"/>
+        </Border>
+
+        <!-- ── Lista de workspaces ──────────────────────────────────────── -->
+        <Grid Grid.Row="2">
+
+            <!-- CollectionView principal — visible cuando no está cargando -->
+            <CollectionView ItemsSource="{Binding Workspaces}"
+                            IsVisible="{Binding IsLoading, Converter={StaticResource InverseBool}}"
+                            Margin="0,4,0,0">
+
+                <!-- Mensaje cuando no hay workspaces -->
+                <CollectionView.EmptyView>
+                    <VerticalStackLayout VerticalOptions="Center" HorizontalOptions="Center" Spacing="8">
+                        <Label Text="Sin workspaces" FontSize="18" FontAttributes="Bold" HorizontalOptions="Center"/>
+                        <Label Text="Crea uno con el campo de arriba." TextColor="Gray" HorizontalOptions="Center"/>
+                    </VerticalStackLayout>
+                </CollectionView.EmptyView>
+
+                <CollectionView.ItemTemplate>
+                    <DataTemplate>
+                        <!--
+                            Tarjeta de workspace.
+                            El tap en la tarjeta selecciona el workspace.
+                            El botón rojo elimina (con confirmación).
+                        -->
+                        <Border Margin="12,4"
+                                Padding="16,14"
+                                StrokeShape="RoundRectangle 10"
+                                Stroke="{AppThemeBinding Light=#E0E0E0, Dark=#3A3A3A}"
+                                BackgroundColor="{AppThemeBinding Light=White, Dark=#2D2D2D}">
+
+                            <Border.GestureRecognizers>
+                                <TapGestureRecognizer
+                                    Command="{Binding Source={x:Reference ThisPage}, Path=BindingContext.SelectWorkspaceCommand}"
+                                    CommandParameter="{Binding .}"/>
+                            </Border.GestureRecognizers>
+
+                            <Grid ColumnDefinitions="*, Auto" ColumnSpacing="8">
+
+                                <!-- Nombre y slug del workspace -->
+                                <VerticalStackLayout Grid.Column="0" Spacing="3" VerticalOptions="Center">
+                                    <Label Text="{Binding Name}"
+                                           FontSize="16"
+                                           FontAttributes="Bold"/>
+                                    <Label Text="{Binding Slug}"
+                                           FontSize="12"
+                                           TextColor="Gray"/>
+                                </VerticalStackLayout>
+
+                                <!-- Botón eliminar -->
+                                <Button Grid.Column="1"
+                                        Text="🗑"
+                                        FontSize="18"
+                                        BackgroundColor="Transparent"
+                                        TextColor="#E53935"
+                                        Padding="8,0"
+                                        Command="{Binding Source={x:Reference ThisPage}, Path=BindingContext.DeleteWorkspaceCommand}"
+                                        CommandParameter="{Binding .}"/>
+
+                            </Grid>
+                        </Border>
+                    </DataTemplate>
+                </CollectionView.ItemTemplate>
+            </CollectionView>
+
+            <!-- Indicador de carga superpuesto -->
+            <ActivityIndicator IsRunning="{Binding IsLoading}"
+                               IsVisible="{Binding IsLoading}"
+                               VerticalOptions="Center"
+                               HorizontalOptions="Center"/>
+
+        </Grid>
+    </Grid>
+
+</ContentPage>

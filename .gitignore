@@ -1,0 +1,37 @@
+# Build folders
+**/bin/
+**/obj/
+
+# Rider / JetBrains
+.idea/
+
+# Claude / Codex
+.claude/
+.codex/
+
+# VS Code
+.vscode/
+
+# User files
+*.user
+*.suo
+*.userprefs
+
+# OS
+.DS_Store
+
+# Logs
+*.log
+
+# MAUI build artifacts
+*.apk
+*.aab
+*.ipa
+
+# Zip files
+*.zip
+
+# Otros
+tropical.zip
+BRIEFING_CONEJORAG.md
+
