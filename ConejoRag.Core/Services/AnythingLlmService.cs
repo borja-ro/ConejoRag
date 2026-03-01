@@ -185,22 +185,24 @@ public class AnythingLlmService : IAnythingLlmService
     // AnythingLLM incluye los documentos dentro del objeto workspace
     public async Task<List<RagDocument>> GetDocumentsInWorkspaceAsync(string slug)
     {
-        try
-        {
-            using var request = BuildRequest(HttpMethod.Get, $"/api/v1/workspace/{slug}");
-            using var response = await _httpClient.SendAsync(request);
-            response.EnsureSuccessStatusCode();
+        // Endpoint principal: en varias versiones de AnythingLLM los documentos
+        // vienen en /workspace/{slug} (anidados o en forma variable).
+        using var request = BuildRequest(HttpMethod.Get, $"/api/v1/workspace/{slug}");
+        using var response = await _httpClient.SendAsync(request);
+        response.EnsureSuccessStatusCode();
 
-            var json = await response.Content.ReadAsStringAsync();
-            var result = JsonSerializer.Deserialize<WorkspaceDetailResponse>(json, JsonOpts);
+        var json = await response.Content.ReadAsStringAsync();
+        var docs = ParseDocumentsFromJson(json);
+        if (docs.Count > 0) return docs;
 
-            return result?.Workspace?.Documents?.Select(MapWorkspaceDocument).ToList() ?? new();
-        }
-        catch (Exception ex)
-        {
-            System.Diagnostics.Debug.WriteLine($"[AnythingLlm] GetDocuments: {ex.Message}");
-            return new();
-        }
+        // Fallback: algunas instalaciones exponen los documentos en endpoint dedicado.
+        using var fallbackRequest = BuildRequest(HttpMethod.Get, $"/api/v1/workspace/{slug}/documents");
+        using var fallbackResponse = await _httpClient.SendAsync(fallbackRequest);
+        if (!fallbackResponse.IsSuccessStatusCode)
+            return docs;
+
+        var fallbackJson = await fallbackResponse.Content.ReadAsStringAsync();
+        return ParseDocumentsFromJson(fallbackJson);
     }
 
     // POST /api/v1/workspace/{slug}/update-embeddings — añade un documento al workspace
@@ -233,6 +235,25 @@ public class AnythingLlmService : IAnythingLlmService
         catch (Exception ex)
         {
             System.Diagnostics.Debug.WriteLine($"[AnythingLlm] RemoveDocument: {ex.Message}");
+            return false;
+        }
+    }
+
+    // POST /api/v1/workspace/{slug}/update-embeddings — elimina varios documentos del workspace
+    public async Task<bool> RemoveDocumentsFromWorkspaceAsync(string slug, List<string> docLocations)
+    {
+        if (docLocations.Count == 0) return true;
+
+        try
+        {
+            var body = new { adds = Array.Empty<string>(), deletes = docLocations };
+            using var request = BuildJsonPost($"/api/v1/workspace/{slug}/update-embeddings", body);
+            using var response = await _httpClient.SendAsync(request);
+            return response.IsSuccessStatusCode;
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"[AnythingLlm] RemoveDocuments: {ex.Message}");
             return false;
         }
     }
@@ -352,12 +373,148 @@ public class AnythingLlmService : IAnythingLlmService
     private static RagDocument MapWorkspaceDocument(WorkspaceDocumentDto dto) => new()
     {
         Id        = dto.DocId ?? dto.Id.ToString(),
-        Name      = dto.Filename ?? "",
-        Location  = dto.Docpath ?? "",   // usado para eliminaciones en update-embeddings
-        Type      = Path.GetExtension(dto.Filename ?? "").TrimStart('.').ToLowerInvariant(),
+        Name      = dto.Filename ?? dto.Name ?? "",
+        Location  = dto.Docpath ?? dto.Location ?? "",   // usado para eliminaciones en update-embeddings
+        Type      = Path.GetExtension(dto.Filename ?? dto.Name ?? "").TrimStart('.').ToLowerInvariant(),
         Pinned    = dto.Pinned,
         CreatedAt = dto.CreatedAt ?? DateTime.MinValue
     };
+
+    // Parse tolerante a distintos shapes de JSON entre versiones de AnythingLLM.
+    private static List<RagDocument> ParseDocumentsFromJson(string json)
+    {
+        if (string.IsNullOrWhiteSpace(json)) return new();
+
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            var root = doc.RootElement;
+
+            if (TryFindDocumentsArray(root, out var documentsArray))
+                return ParseDocumentsArray(documentsArray);
+
+            // Fallback raro: el root ya es un array de documentos.
+            if (root.ValueKind == JsonValueKind.Array)
+                return ParseDocumentsArray(root);
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"[AnythingLlm] ParseDocumentsFromJson: {ex.Message}");
+        }
+
+        return new();
+    }
+
+    private static List<RagDocument> ParseDocumentsArray(JsonElement documentsArray)
+    {
+        var output = new List<RagDocument>();
+        foreach (var item in documentsArray.EnumerateArray())
+        {
+            if (item.ValueKind != JsonValueKind.Object) continue;
+
+            var location = GetString(item, "docpath", "location", "url", "path");
+            var filename = GetString(item, "filename", "name", "title");
+            var id = GetString(item, "docId", "docid", "id");
+
+            if (string.IsNullOrEmpty(filename) && !string.IsNullOrEmpty(location))
+                filename = Path.GetFileName(location);
+
+            var createdAt = DateTime.MinValue;
+            if (TryGetProperty(item, "createdAt", out var createdAtEl))
+            {
+                if (createdAtEl.ValueKind == JsonValueKind.String &&
+                    DateTime.TryParse(createdAtEl.GetString(), out var parsedDate))
+                    createdAt = parsedDate;
+            }
+
+            output.Add(new RagDocument
+            {
+                Id = string.IsNullOrEmpty(id) ? Guid.NewGuid().ToString("N") : id,
+                Name = filename ?? "",
+                Location = location ?? "",
+                Type = Path.GetExtension(filename ?? location ?? "").TrimStart('.').ToLowerInvariant(),
+                Pinned = GetBool(item, "pinned"),
+                CreatedAt = createdAt
+            });
+        }
+
+        return output;
+    }
+
+    private static bool TryFindDocumentsArray(JsonElement element, out JsonElement documentsArray)
+    {
+        if (element.ValueKind == JsonValueKind.Object)
+        {
+            if (TryGetProperty(element, "documents", out var docs) && docs.ValueKind == JsonValueKind.Array)
+            {
+                documentsArray = docs;
+                return true;
+            }
+
+            foreach (var prop in element.EnumerateObject())
+            {
+                if (TryFindDocumentsArray(prop.Value, out documentsArray))
+                    return true;
+            }
+        }
+        else if (element.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var item in element.EnumerateArray())
+            {
+                if (TryFindDocumentsArray(item, out documentsArray))
+                    return true;
+            }
+        }
+
+        documentsArray = default;
+        return false;
+    }
+
+    private static string? GetString(JsonElement element, params string[] names)
+    {
+        foreach (var name in names)
+        {
+            if (!TryGetProperty(element, name, out var value))
+                continue;
+
+            if (value.ValueKind == JsonValueKind.String)
+                return value.GetString();
+
+            if (value.ValueKind == JsonValueKind.Number)
+                return value.GetRawText();
+        }
+
+        return null;
+    }
+
+    private static bool GetBool(JsonElement element, params string[] names)
+    {
+        foreach (var name in names)
+        {
+            if (!TryGetProperty(element, name, out var value))
+                continue;
+
+            if (value.ValueKind == JsonValueKind.True) return true;
+            if (value.ValueKind == JsonValueKind.False) return false;
+        }
+
+        return false;
+    }
+
+    private static bool TryGetProperty(JsonElement element, string name, out JsonElement value)
+    {
+        foreach (var prop in element.EnumerateObject())
+        {
+            if (prop.NameEquals(name) || prop.Name.Equals(name, StringComparison.OrdinalIgnoreCase))
+            {
+                value = prop.Value;
+                return true;
+            }
+        }
+
+        value = default;
+        return false;
+    }
 
     // ── DTOs privados ──────────────────────────────────────────────────────────
 
@@ -389,7 +546,9 @@ public class AnythingLlmService : IAnythingLlmService
         public int       Id        { get; set; }
         public string?   DocId     { get; set; }
         public string?   Filename  { get; set; }
+        public string?   Name      { get; set; }
         public string?   Docpath   { get; set; }  // ruta usada en update-embeddings
+        public string?   Location  { get; set; }
         public bool      Pinned    { get; set; }
         public DateTime? CreatedAt { get; set; }
     }

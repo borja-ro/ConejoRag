@@ -116,6 +116,7 @@ public partial class DocumentsViewModel : ObservableObject
 
         IsUploading = true;
         StatusMessage = $"Subiendo «{result.FileName}»…";
+        var shouldRefreshDocuments = false;
         try
         {
             if (string.IsNullOrEmpty(result.FullPath))
@@ -145,8 +146,9 @@ public partial class DocumentsViewModel : ObservableObject
                     "Pulsa «🔄 Actualizar» para reintentarlo.", "OK");
             }
 
-            // Paso 3: recargar la lista para mostrar el nuevo documento
-            await LoadDocumentsAsync();
+            // Recargaremos la lista al terminar el estado de subida para no dejar
+            // el overlay semitransparente visible durante llamadas de red largas.
+            shouldRefreshDocuments = true;
         }
         catch (Exception ex)
         {
@@ -157,6 +159,9 @@ public partial class DocumentsViewModel : ObservableObject
             IsUploading = false;
             StatusMessage = "";
         }
+
+        if (shouldRefreshDocuments)
+            await LoadDocumentsAsync();
     }
 
     // ── Eliminar documento del workspace ────────────────────────────────────
@@ -184,6 +189,55 @@ public partial class DocumentsViewModel : ObservableObject
                 await LoadDocumentsAsync();
             else
                 await Shell.Current.DisplayAlert("Error", "No se pudo quitar el documento.", "OK");
+        }
+        catch (Exception ex)
+        {
+            await Shell.Current.DisplayAlert("Error", $"Error al eliminar:\n{ex.Message}", "OK");
+        }
+        finally
+        {
+            IsLoading = false;
+            StatusMessage = "";
+        }
+    }
+
+    [RelayCommand]
+    private async Task RemoveAllDocumentsAsync()
+    {
+        var slug = _settings.ActiveWorkspaceSlug;
+        if (string.IsNullOrEmpty(slug))
+        {
+            await Shell.Current.DisplayAlert("Aviso", "Selecciona primero un workspace en la pestaña Workspaces.", "OK");
+            return;
+        }
+
+        var locations = Documents
+            .Select(d => d.Location)
+            .Where(l => !string.IsNullOrWhiteSpace(l))
+            .Distinct()
+            .ToList();
+
+        if (locations.Count == 0)
+        {
+            await Shell.Current.DisplayAlert("Aviso", "No hay documentos para eliminar.", "OK");
+            return;
+        }
+
+        bool confirmar = await Shell.Current.DisplayAlert(
+            "Borrar todos",
+            $"¿Quitar los {locations.Count} documentos del workspace?\n(El archivo permanece en el servidor.)",
+            "Quitar todos", "Cancelar");
+        if (!confirmar) return;
+
+        IsLoading = true;
+        StatusMessage = "Eliminando todos los documentos…";
+        try
+        {
+            bool ok = await _service.RemoveDocumentsFromWorkspaceAsync(slug, locations);
+            if (ok)
+                await LoadDocumentsAsync();
+            else
+                await Shell.Current.DisplayAlert("Error", "No se pudieron quitar todos los documentos.", "OK");
         }
         catch (Exception ex)
         {

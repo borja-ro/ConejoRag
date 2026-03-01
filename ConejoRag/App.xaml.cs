@@ -29,10 +29,14 @@ public partial class App : Application
     {
         try
         {
-            // Nunca bloquear el arranque indefinidamente por SecureStorage/Keychain.
+            // Mostrar el splash alrededor de 2s y no bloquear indefinidamente.
             var loadTask = LoadSecureSettingsAsync();
-            var timeoutTask = Task.Delay(TimeSpan.FromSeconds(2));
-            await Task.WhenAny(loadTask, timeoutTask);
+            var minSplashTask = Task.Delay(TimeSpan.FromSeconds(2));
+            var maxWaitTask = Task.Delay(TimeSpan.FromSeconds(8));
+
+            await Task.WhenAll(
+                minSplashTask,
+                Task.WhenAny(loadTask, maxWaitTask));
         }
         catch (Exception ex)
         {

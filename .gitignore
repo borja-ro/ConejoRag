@@ -1,6 +1,8 @@
 # Build folders
 **/bin/
 **/obj/
+output/
+tmp/
 
 # Rider / JetBrains
 .idea/

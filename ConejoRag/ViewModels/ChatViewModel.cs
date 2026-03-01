@@ -200,8 +200,10 @@ public partial class ChatViewModel : ObservableObject
         if (message == null) return;
         if (!message.HasSources) return;
         SelectedMessage = message;
-        // ChunksPage se abre como modal para no interferir con la navegación de tabs
-        await Shell.Current.Navigation.PushModalAsync(new ChunksPage(message.Sources));
+        // En iOS una modal "plana" puede no mostrar ToolbarItems visibles.
+        // Envolver en NavigationPage garantiza barra superior y botón Cerrar.
+        var modal = new NavigationPage(new ChunksPage(message.Sources));
+        await Shell.Current.Navigation.PushModalAsync(modal);
     }
 
     // ── Toggle / set modo ───────────────────────────────────────────────────

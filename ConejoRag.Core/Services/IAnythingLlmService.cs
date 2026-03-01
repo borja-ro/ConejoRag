@@ -38,6 +38,9 @@ public interface IAnythingLlmService
     // Elimina un documento del workspace (no lo borra del almacenamiento)
     Task<bool> RemoveDocumentFromWorkspaceAsync(string slug, string docLocation);
 
+    // Elimina varios documentos del workspace (no los borra del almacenamiento)
+    Task<bool> RemoveDocumentsFromWorkspaceAsync(string slug, List<string> docLocations);
+
     // Actualiza los embeddings del workspace para la lista de documentos indicada
     Task<bool> UpdateEmbeddingsAsync(string slug, List<string> docLocations);
 

@@ -17,5 +17,5 @@ public partial class ChunksPage : ContentPage
 
     // Cierra la modal y vuelve al chat
     private async void OnCerrarClicked(object? sender, EventArgs e)
-        => await Navigation.PopModalAsync();
+        => await Shell.Current.Navigation.PopModalAsync();
 }

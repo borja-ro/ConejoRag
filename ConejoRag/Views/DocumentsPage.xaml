@@ -28,7 +28,7 @@
 
         <!-- ── Botones de acción ──────────────────────────────────────────── -->
         <Grid Grid.Row="1"
-              ColumnDefinitions="*, *"
+              ColumnDefinitions="*, *, *"
               Margin="12,4"
               ColumnSpacing="8">
 
@@ -42,6 +42,12 @@
                     Command="{Binding UpdateEmbeddingsCommand}"
                     IsEnabled="{Binding IsBusy, Converter={StaticResource InverseBool}}"
                     BackgroundColor="{AppThemeBinding Light=#455A64, Dark=#546E7A}"/>
+
+            <Button Grid.Column="2"
+                    Text="🗑 Borrar todos"
+                    Command="{Binding RemoveAllDocumentsCommand}"
+                    IsEnabled="{Binding IsBusy, Converter={StaticResource InverseBool}}"
+                    BackgroundColor="{AppThemeBinding Light=#C62828, Dark=#B71C1C}"/>
         </Grid>
 
         <!-- ── Lista de documentos + overlays de estado ───────────────────── -->

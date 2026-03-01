@@ -4,6 +4,7 @@ public partial class AppShell : Shell
 {
     public AppShell()
     {
+        Padding = new Thickness(0, 0, 0, 8);
         BuildShell();
     }
 
@@ -59,19 +60,6 @@ public partial class AppShell : Shell
                 {
                     Route = "Ajustes",
                     ContentTemplate = new DataTemplate(typeof(Views.SettingsPage))
-                }
-            }
-        });
-
-        tabBar.Items.Add(new Tab
-        {
-            Title = "Blazor",
-            Items =
-            {
-                new ShellContent
-                {
-                    Route = "Blazor",
-                    ContentTemplate = new DataTemplate(typeof(MainPage))
                 }
             }
         });

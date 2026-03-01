@@ -35,11 +35,17 @@ public static class MauiProgram
         // para reflejar cambios sin recrear el HttpClient.
         builder.Services.AddHttpClient<IAnythingLlmService, AnythingLlmService>((sp, client) =>
         {
+            // NOTE:
+            // - The BaseAddress is only a fallback.
+            // - AnythingLlmService builds absolute RequestUri per request using the *current* AppSettings,
+            //   so changing the URL in Settings takes effect without needing to recreate HttpClient.
             var settings = sp.GetRequiredService<AppSettings>();
+
             if (Uri.TryCreate(settings.AnythingLlmUrl, UriKind.Absolute, out var baseUri))
                 client.BaseAddress = baseUri;
             else
                 client.BaseAddress = new Uri("http://localhost:3001");
+
             client.Timeout = TimeSpan.FromSeconds(60);
         });
 
