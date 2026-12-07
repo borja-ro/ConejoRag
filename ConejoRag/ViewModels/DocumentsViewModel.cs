@@ -68,7 +68,7 @@ public partial class DocumentsViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            await Shell.Current.DisplayAlert("Error", $"No se pudieron cargar los documentos:\n{ex.Message}", "OK");
+            await Shell.Current.DisplayAlertAsync("Error", $"No se pudieron cargar los documentos:\n{ex.Message}", "OK");
         }
         finally
         {
@@ -85,7 +85,7 @@ public partial class DocumentsViewModel : ObservableObject
         var slug = _settings.ActiveWorkspaceSlug;
         if (string.IsNullOrEmpty(slug))
         {
-            await Shell.Current.DisplayAlert("Aviso", "Selecciona primero un workspace en la pestaña Workspaces.", "OK");
+            await Shell.Current.DisplayAlertAsync("Aviso", "Selecciona primero un workspace en la pestaña Workspaces.", "OK");
             return;
         }
 
@@ -107,7 +107,7 @@ public partial class DocumentsViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            await Shell.Current.DisplayAlert("Error", $"No se pudo abrir el selector:\n{ex.Message}", "OK");
+            await Shell.Current.DisplayAlertAsync("Error", $"No se pudo abrir el selector:\n{ex.Message}", "OK");
             return;
         }
 
@@ -120,7 +120,7 @@ public partial class DocumentsViewModel : ObservableObject
         {
             if (string.IsNullOrEmpty(result.FullPath))
             {
-                await Shell.Current.DisplayAlert(
+                await Shell.Current.DisplayAlertAsync(
                     "Archivo no compatible",
                     "No se pudo obtener una ruta local del archivo seleccionado en este dispositivo.",
                     "OK");
@@ -132,7 +132,7 @@ public partial class DocumentsViewModel : ObservableObject
             var doc = await _service.UploadDocumentAsync(result.FullPath);
             if (doc == null)
             {
-                await Shell.Current.DisplayAlert("Error", "No se pudo subir el documento al servidor.", "OK");
+                await Shell.Current.DisplayAlertAsync("Error", "No se pudo subir el documento al servidor.", "OK");
                 return;
             }
 
@@ -141,7 +141,7 @@ public partial class DocumentsViewModel : ObservableObject
             bool añadido = await _service.AddDocumentToWorkspaceAsync(slug, doc.Location);
             if (!añadido)
             {
-                await Shell.Current.DisplayAlert("Aviso",
+                await Shell.Current.DisplayAlertAsync("Aviso",
                     $"«{doc.Name}» se subió correctamente pero no se pudo vincular al workspace.\n" +
                     "Pulsa «🔄 Actualizar» para reintentarlo.", "OK");
             }
@@ -152,7 +152,7 @@ public partial class DocumentsViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            await Shell.Current.DisplayAlert("Error", $"Error durante la subida:\n{ex.Message}", "OK");
+            await Shell.Current.DisplayAlertAsync("Error", $"Error durante la subida:\n{ex.Message}", "OK");
         }
         finally
         {
@@ -174,7 +174,7 @@ public partial class DocumentsViewModel : ObservableObject
         var slug = _settings.ActiveWorkspaceSlug;
         if (string.IsNullOrEmpty(slug)) return;
 
-        bool confirmar = await Shell.Current.DisplayAlert(
+        bool confirmar = await Shell.Current.DisplayAlertAsync(
             "Quitar documento",
             $"¿Quitar «{document.Name}» del workspace?\n(El archivo permanece en el servidor.)",
             "Quitar", "Cancelar");
@@ -188,11 +188,11 @@ public partial class DocumentsViewModel : ObservableObject
             if (ok)
                 await LoadDocumentsAsync();
             else
-                await Shell.Current.DisplayAlert("Error", "No se pudo quitar el documento.", "OK");
+                await Shell.Current.DisplayAlertAsync("Error", "No se pudo quitar el documento.", "OK");
         }
         catch (Exception ex)
         {
-            await Shell.Current.DisplayAlert("Error", $"Error al eliminar:\n{ex.Message}", "OK");
+            await Shell.Current.DisplayAlertAsync("Error", $"Error al eliminar:\n{ex.Message}", "OK");
         }
         finally
         {
@@ -207,7 +207,7 @@ public partial class DocumentsViewModel : ObservableObject
         var slug = _settings.ActiveWorkspaceSlug;
         if (string.IsNullOrEmpty(slug))
         {
-            await Shell.Current.DisplayAlert("Aviso", "Selecciona primero un workspace en la pestaña Workspaces.", "OK");
+            await Shell.Current.DisplayAlertAsync("Aviso", "Selecciona primero un workspace en la pestaña Workspaces.", "OK");
             return;
         }
 
@@ -219,11 +219,11 @@ public partial class DocumentsViewModel : ObservableObject
 
         if (locations.Count == 0)
         {
-            await Shell.Current.DisplayAlert("Aviso", "No hay documentos para eliminar.", "OK");
+            await Shell.Current.DisplayAlertAsync("Aviso", "No hay documentos para eliminar.", "OK");
             return;
         }
 
-        bool confirmar = await Shell.Current.DisplayAlert(
+        bool confirmar = await Shell.Current.DisplayAlertAsync(
             "Borrar todos",
             $"¿Quitar los {locations.Count} documentos del workspace?\n(El archivo permanece en el servidor.)",
             "Quitar todos", "Cancelar");
@@ -237,11 +237,11 @@ public partial class DocumentsViewModel : ObservableObject
             if (ok)
                 await LoadDocumentsAsync();
             else
-                await Shell.Current.DisplayAlert("Error", "No se pudieron quitar todos los documentos.", "OK");
+                await Shell.Current.DisplayAlertAsync("Error", "No se pudieron quitar todos los documentos.", "OK");
         }
         catch (Exception ex)
         {
-            await Shell.Current.DisplayAlert("Error", $"Error al eliminar:\n{ex.Message}", "OK");
+            await Shell.Current.DisplayAlertAsync("Error", $"Error al eliminar:\n{ex.Message}", "OK");
         }
         finally
         {
@@ -262,7 +262,7 @@ public partial class DocumentsViewModel : ObservableObject
 
         if (!Documents.Any())
         {
-            await Shell.Current.DisplayAlert("Aviso", "No hay documentos en el workspace.", "OK");
+            await Shell.Current.DisplayAlertAsync("Aviso", "No hay documentos en el workspace.", "OK");
             return;
         }
 
@@ -276,13 +276,13 @@ public partial class DocumentsViewModel : ObservableObject
             bool ok = await _service.UpdateEmbeddingsAsync(slug, locations);
 
             if (ok)
-                await Shell.Current.DisplayAlert("Listo", "Embeddings actualizados correctamente.", "OK");
+                await Shell.Current.DisplayAlertAsync("Listo", "Embeddings actualizados correctamente.", "OK");
             else
-                await Shell.Current.DisplayAlert("Error", "No se pudieron actualizar los embeddings.", "OK");
+                await Shell.Current.DisplayAlertAsync("Error", "No se pudieron actualizar los embeddings.", "OK");
         }
         catch (Exception ex)
         {
-            await Shell.Current.DisplayAlert("Error", $"Error:\n{ex.Message}", "OK");
+            await Shell.Current.DisplayAlertAsync("Error", $"Error:\n{ex.Message}", "OK");
         }
         finally
         {

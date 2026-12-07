@@ -112,7 +112,7 @@ public partial class SettingsViewModel : ObservableObject
         // Validación básica de la URL
         if (!Uri.TryCreate(AnythingLlmUrl, UriKind.Absolute, out _))
         {
-            await Shell.Current.DisplayAlert("URL inválida",
+            await Shell.Current.DisplayAlertAsync("URL inválida",
                 "La URL debe tener formato http://... o https://...", "OK");
             return;
         }
@@ -153,7 +153,7 @@ public partial class SettingsViewModel : ObservableObject
                     systemPrompt: SystemPrompt);
             }
 
-            await Shell.Current.DisplayAlert("Guardado",
+            await Shell.Current.DisplayAlertAsync("Guardado",
                 promptOk
                     ? "Ajustes guardados correctamente."
                     : "Ajustes guardados, pero no se pudo aplicar el system prompt al workspace en AnythingLLM.",
@@ -161,7 +161,7 @@ public partial class SettingsViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            await Shell.Current.DisplayAlert("Error", $"No se pudo guardar:\n{ex.Message}", "OK");
+            await Shell.Current.DisplayAlertAsync("Error", $"No se pudo guardar:\n{ex.Message}", "OK");
         }
         finally
         {

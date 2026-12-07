@@ -90,12 +90,12 @@ public partial class WorkspacesViewModel : ObservableObject
             }
             else
             {
-                await Shell.Current.DisplayAlert("Error", "No se pudo crear el workspace.", "OK");
+                await Shell.Current.DisplayAlertAsync("Error", "No se pudo crear el workspace.", "OK");
             }
         }
         catch (Exception ex)
         {
-            await Shell.Current.DisplayAlert("Error", $"Error al crear:\n{ex.Message}", "OK");
+            await Shell.Current.DisplayAlertAsync("Error", $"Error al crear:\n{ex.Message}", "OK");
         }
         finally
         {
@@ -111,7 +111,7 @@ public partial class WorkspacesViewModel : ObservableObject
         if (workspace == null) return;
 
         // Pedir confirmación antes de borrar
-        bool confirmar = await Shell.Current.DisplayAlert(
+        bool confirmar = await Shell.Current.DisplayAlertAsync(
             "Eliminar workspace",
             $"¿Seguro que quieres eliminar «{workspace.Name}»?\nEsta acción no se puede deshacer.",
             "Eliminar", "Cancelar");
@@ -135,12 +135,12 @@ public partial class WorkspacesViewModel : ObservableObject
             }
             else
             {
-                await Shell.Current.DisplayAlert("Error", "No se pudo eliminar el workspace.", "OK");
+                await Shell.Current.DisplayAlertAsync("Error", "No se pudo eliminar el workspace.", "OK");
             }
         }
         catch (Exception ex)
         {
-            await Shell.Current.DisplayAlert("Error", $"Error al eliminar:\n{ex.Message}", "OK");
+            await Shell.Current.DisplayAlertAsync("Error", $"Error al eliminar:\n{ex.Message}", "OK");
         }
         finally
         {

@@ -18,7 +18,7 @@ Cliente MAUI para trabajar con AnythingLLM en modo RAG: workspaces, documentos y
 
 ## Requisitos
 
-- .NET 8 SDK.
+- .NET 10 SDK con el workload de MAUI (`dotnet workload install maui`).
 - AnythingLLM levantado y accesible por red.
 - Un proveedor de LLM configurado en AnythingLLM (por ejemplo LM Studio).
 
@@ -32,14 +32,14 @@ Cliente MAUI para trabajar con AnythingLLM en modo RAG: workspaces, documentos y
 4. Arranca la app:
 
 ```bash
-dotnet run -f net8.0-maccatalyst
+dotnet run -f net10.0-maccatalyst
 ```
 
 Opcional:
 
 ```bash
-dotnet run -f net8.0-ios
-dotnet run -f net8.0-android
+dotnet run -f net10.0-ios
+dotnet run -f net10.0-android
 ```
 
 ## Modo de uso recomendado

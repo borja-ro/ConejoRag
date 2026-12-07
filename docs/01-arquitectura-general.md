@@ -33,12 +33,12 @@ flowchart TD
 
 ## 4) Tecnologias usadas
 
-- .NET 8 + .NET MAUI (Android, iOS, MacCatalyst, Windows).
+- .NET 10 + .NET MAUI (Android, iOS, MacCatalyst, Windows).
 - Patron MVVM con `CommunityToolkit.Mvvm`.
 - `HttpClient` tipado por DI (`Microsoft.Extensions.Http`).
 - Persistencia local:
   - `Preferences` para URL/system prompt.
   - `SecureStorage` para API key (con fallback en simulator).
 - Navegacion por `Shell` (tabs: Workspaces, Documentos, Chat, Ajustes).
-- Blazor Hybrid y MudBlazor estan en el proyecto, pero el flujo principal activo es XAML + MVVM.
+- Interfaz 100 % XAML + MVVM (CommunityToolkit.Mvvm).
 
