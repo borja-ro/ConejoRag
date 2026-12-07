@@ -17,6 +17,7 @@ public partial class ChatPage : ContentPage
     protected override void OnAppearing()
     {
         base.OnAppearing();
+        _viewModel.RefreshWorkspace();
         _viewModel.Messages.CollectionChanged += OnMessagesChanged;
 
         // Si ya hay mensajes (al volver de la modal de chunks), hacer scroll al final

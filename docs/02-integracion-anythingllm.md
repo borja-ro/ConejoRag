@@ -32,7 +32,6 @@ La configuracion se centraliza en `AppSettings` y se edita desde `Ajustes`.
 | POST | `/api/v1/workspace/{slug}/update` | Actualizar nombre/prompt |
 | POST | `/api/v1/document/upload` | Subir archivo a almacenamiento |
 | GET | `/api/v1/workspace/{slug}` | Obtener detalle y documentos del workspace |
-| GET | `/api/v1/workspace/{slug}/documents` | Fallback de listado de docs |
 | POST | `/api/v1/workspace/{slug}/update-embeddings` | Add/remove/reindex de documentos |
 | POST | `/api/v1/workspace/{slug}/chat` | Chat/Query y retorno de fuentes RAG |
 

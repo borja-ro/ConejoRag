@@ -61,12 +61,10 @@ public partial class DocumentsViewModel : ObservableObject
         StatusMessage = "Cargando documentos…";
         try
         {
-            // Obtener nombre del workspace activo (una sola llamada extra, ligera)
-            var workspaces = await _service.GetWorkspacesAsync();
-            CurrentWorkspace = workspaces.FirstOrDefault(w => w.Slug == slug);
-
-            // Obtener documentos del workspace
-            Documents = await _service.GetDocumentsInWorkspaceAsync(slug);
+            // Una sola petición: el detalle del workspace trae nombre y documentos
+            var (workspace, documents) = await _service.GetWorkspaceWithDocumentsAsync(slug);
+            CurrentWorkspace = workspace;
+            Documents = documents;
         }
         catch (Exception ex)
         {
@@ -102,7 +100,8 @@ public partial class DocumentsViewModel : ObservableObject
                 {
                     { DevicePlatform.MacCatalyst, new[] { "public.content", "public.data" } },
                     { DevicePlatform.iOS,          new[] { "public.content", "public.data" } },
-                    { DevicePlatform.Android,      new[] { "*/*" } }
+                    { DevicePlatform.Android,      new[] { "*/*" } },
+                    { DevicePlatform.WinUI,        new[] { ".pdf", ".txt", ".md", ".docx", ".doc", ".csv", ".html" } }
                 })
             });
         }
@@ -129,6 +128,7 @@ public partial class DocumentsViewModel : ObservableObject
             }
 
             // Paso 1: subir el archivo al almacenamiento de AnythingLLM
+            // Lanza excepción con el motivo del servidor si falla (se muestra en el catch)
             var doc = await _service.UploadDocumentAsync(result.FullPath);
             if (doc == null)
             {
@@ -270,6 +270,8 @@ public partial class DocumentsViewModel : ObservableObject
         StatusMessage = "Actualizando embeddings…";
         try
         {
+            // El servicio quita y vuelve a añadir cada documento en la misma petición,
+            // así no se duplican los vectores en la base de datos
             var locations = Documents.Select(d => d.Location).Where(l => !string.IsNullOrEmpty(l)).ToList();
             bool ok = await _service.UpdateEmbeddingsAsync(slug, locations);
 
