@@ -1,13 +1,21 @@
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using ConejoRag.Core.Models;
 
 namespace ConejoRag.Core.Services;
 
 // Implementación del servicio de comunicación con AnythingLLM
-public class AnythingLlmService : IAnythingLlmService
+public partial class AnythingLlmService : IAnythingLlmService
 {
+    // Timeout de peticiones normales (listar, crear, borrar...)
+    private static readonly TimeSpan DefaultTimeout = TimeSpan.FromSeconds(30);
+
+    // Timeout de operaciones pesadas: inferencia del LLM, subida y embeddings.
+    // Un LLM local (LM Studio, Ollama) puede tardar varios minutos.
+    private static readonly TimeSpan LongTimeout = TimeSpan.FromMinutes(5);
+
     private readonly HttpClient _httpClient;
     private readonly AppSettings _settings;
 
@@ -27,14 +35,16 @@ public class AnythingLlmService : IAnythingLlmService
 
     // Construye una request HTTP con URL absoluta y cabecera de autorización.
     // Se lee AnythingLlmUrl y AnythingLlmApiKey desde AppSettings en cada llamada,
-    // de modo que los cambios guardados en Ajustes se aplican inmediatamente
-    // sin necesidad de reiniciar la app.
-    private HttpRequestMessage BuildRequest(HttpMethod method, string path)
+    // de modo que los cambios guardados en Ajustes se aplican inmediatamente.
+    // urlOverride/apiKeyOverride permiten probar valores sin tocar AppSettings.
+    private HttpRequestMessage BuildRequest(HttpMethod method, string path,
+        string? urlOverride = null, string? apiKeyOverride = null)
     {
-        var baseUrl = _settings.AnythingLlmUrl.TrimEnd('/');
+        var baseUrl = (urlOverride ?? _settings.AnythingLlmUrl).TrimEnd('/');
+        var apiKey  = apiKeyOverride ?? _settings.AnythingLlmApiKey;
         var req     = new HttpRequestMessage(method, $"{baseUrl}{path}");
-        if (!string.IsNullOrEmpty(_settings.AnythingLlmApiKey))
-            req.Headers.TryAddWithoutValidation("Authorization", $"Bearer {_settings.AnythingLlmApiKey}");
+        if (!string.IsNullOrEmpty(apiKey))
+            req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
         return req;
     }
 
@@ -44,6 +54,55 @@ public class AnythingLlmService : IAnythingLlmService
         var req = BuildRequest(HttpMethod.Post, path);
         req.Content = new StringContent(JsonSerializer.Serialize(body), Encoding.UTF8, "application/json");
         return req;
+    }
+
+    // Envía la petición con un timeout propio (el HttpClient no tiene timeout global)
+    // y traduce la cancelación por tiempo a un TimeoutException con mensaje claro.
+    private async Task<HttpResponseMessage> SendAsync(
+        HttpRequestMessage request, TimeSpan timeout, CancellationToken ct)
+    {
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        cts.CancelAfter(timeout);
+        try
+        {
+            return await _httpClient.SendAsync(request, HttpCompletionOption.ResponseContentRead, cts.Token);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            throw new TimeoutException(
+                $"AnythingLLM no respondió en {timeout.TotalSeconds:0} s.");
+        }
+    }
+
+    // Lanza HttpRequestException incluyendo el cuerpo de error del servidor
+    private static async Task EnsureSuccessAsync(HttpResponseMessage response, CancellationToken ct)
+    {
+        if (response.IsSuccessStatusCode) return;
+        var body = await response.Content.ReadAsStringAsync(ct);
+        throw new HttpRequestException(
+            $"HTTP {(int)response.StatusCode}: {ExtractError(body)}", null, response.StatusCode);
+    }
+
+    // AnythingLLM suele devolver { "error": "..." }; si no, se usa el cuerpo tal cual
+    private static string ExtractError(string body)
+    {
+        if (string.IsNullOrWhiteSpace(body)) return "(sin detalle)";
+        try
+        {
+            using var doc = JsonDocument.Parse(body);
+            if (doc.RootElement.ValueKind == JsonValueKind.Object &&
+                TryGetProperty(doc.RootElement, "error", out var err) &&
+                err.ValueKind == JsonValueKind.String)
+                return err.GetString() ?? body;
+        }
+        catch (JsonException) { }
+        return body.Length > 300 ? body[..300] + "…" : body;
+    }
+
+    private static async Task<T?> ReadJsonAsync<T>(HttpResponseMessage response, CancellationToken ct)
+    {
+        await using var stream = await response.Content.ReadAsStreamAsync(ct);
+        return await JsonSerializer.DeserializeAsync<T>(stream, JsonOpts, ct);
     }
 
     // Devuelve el MIME type a partir de la extensión del fichero
@@ -60,19 +119,37 @@ public class AnythingLlmService : IAnythingLlmService
             _       => "application/octet-stream"
         };
 
-    // ── Conectividad ───────────────────────────────────────────────────────────
-
-    // GET /api/v1/auth → devuelve { "authenticated": true } si la clave es válida
-    public async Task<bool> TestConnectionAsync()
+    // POST update-embeddings con listas de altas y bajas.
+    // El servidor procesa primero `deletes` y después `adds`.
+    private async Task<bool> PostUpdateEmbeddingsAsync(
+        string slug, IEnumerable<string> adds, IEnumerable<string> deletes, string caller, CancellationToken ct)
     {
         try
         {
-            using var request = BuildRequest(HttpMethod.Get, "/api/v1/auth");
-            using var response = await _httpClient.SendAsync(request);
+            var body = new { adds, deletes };
+            using var request = BuildJsonPost($"/api/v1/workspace/{Uri.EscapeDataString(slug)}/update-embeddings", body);
+            using var response = await SendAsync(request, LongTimeout, ct);
+            return response.IsSuccessStatusCode;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            System.Diagnostics.Debug.WriteLine($"[AnythingLlm] {caller}: {ex.Message}");
+            return false;
+        }
+    }
+
+    // ── Conectividad ───────────────────────────────────────────────────────────
+
+    // GET /api/v1/auth → devuelve { "authenticated": true } si la clave es válida
+    public async Task<bool> TestConnectionAsync(string? url = null, string? apiKey = null, CancellationToken ct = default)
+    {
+        try
+        {
+            using var request = BuildRequest(HttpMethod.Get, "/api/v1/auth", url, apiKey);
+            using var response = await SendAsync(request, TimeSpan.FromSeconds(10), ct);
             if (!response.IsSuccessStatusCode) return false;
 
-            var json = await response.Content.ReadAsStringAsync();
-            var result = JsonSerializer.Deserialize<AuthResponse>(json, JsonOpts);
+            var result = await ReadJsonAsync<AuthResponse>(response, ct);
             return result?.Authenticated == true;
         }
         catch (Exception ex)
@@ -85,38 +162,46 @@ public class AnythingLlmService : IAnythingLlmService
     // ── Workspaces ─────────────────────────────────────────────────────────────
 
     // GET /api/v1/workspaces → lista todos los workspaces
-    public async Task<List<Workspace>> GetWorkspacesAsync()
+    public async Task<List<Workspace>> GetWorkspacesAsync(CancellationToken ct = default)
     {
         using var request = BuildRequest(HttpMethod.Get, "/api/v1/workspaces");
-        using var response = await _httpClient.SendAsync(request);
-        response.EnsureSuccessStatusCode();
-        var json = await response.Content.ReadAsStringAsync();
-        var result = JsonSerializer.Deserialize<WorkspacesResponse>(json, JsonOpts);
+        using var response = await SendAsync(request, DefaultTimeout, ct);
+        await EnsureSuccessAsync(response, ct);
+        var result = await ReadJsonAsync<WorkspacesResponse>(response, ct);
         return result?.Workspaces?.Select(MapWorkspace).ToList() ?? new();
     }
 
+    // GET /api/v1/workspace/{slug} → workspace con sus documentos embebidos.
+    // Versiones actuales devuelven { "workspace": [ {...} ] }; antiguas { "workspace": {...} }.
+    public async Task<(Workspace? Workspace, List<RagDocument> Documents)> GetWorkspaceWithDocumentsAsync(
+        string slug, CancellationToken ct = default)
+    {
+        using var request = BuildRequest(HttpMethod.Get, $"/api/v1/workspace/{Uri.EscapeDataString(slug)}");
+        using var response = await SendAsync(request, DefaultTimeout, ct);
+        await EnsureSuccessAsync(response, ct);
+
+        await using var stream = await response.Content.ReadAsStreamAsync(ct);
+        using var doc = await JsonDocument.ParseAsync(stream, cancellationToken: ct);
+        return ParseWorkspaceDetail(doc.RootElement);
+    }
+
     // POST /api/v1/workspace/new → crea un nuevo workspace
-    public async Task<Workspace?> CreateWorkspaceAsync(string name)
+    public async Task<Workspace?> CreateWorkspaceAsync(string name, CancellationToken ct = default)
     {
         using var request = BuildJsonPost("/api/v1/workspace/new", new { name });
-        using var response = await _httpClient.SendAsync(request);
-        if (!response.IsSuccessStatusCode)
-        {
-            var body = await response.Content.ReadAsStringAsync();
-            throw new HttpRequestException($"HTTP {(int)response.StatusCode}: {body}");
-        }
-        var json = await response.Content.ReadAsStringAsync();
-        var result = JsonSerializer.Deserialize<WorkspaceWrapper>(json, JsonOpts);
+        using var response = await SendAsync(request, DefaultTimeout, ct);
+        await EnsureSuccessAsync(response, ct);
+        var result = await ReadJsonAsync<WorkspaceWrapper>(response, ct);
         return result?.Workspace != null ? MapWorkspace(result.Workspace) : null;
     }
 
     // DELETE /api/v1/workspace/{slug} → elimina el workspace
-    public async Task<bool> DeleteWorkspaceAsync(string slug)
+    public async Task<bool> DeleteWorkspaceAsync(string slug, CancellationToken ct = default)
     {
         try
         {
-            using var request = BuildRequest(HttpMethod.Delete, $"/api/v1/workspace/{slug}");
-            using var response = await _httpClient.SendAsync(request);
+            using var request = BuildRequest(HttpMethod.Delete, $"/api/v1/workspace/{Uri.EscapeDataString(slug)}");
+            using var response = await SendAsync(request, DefaultTimeout, ct);
             return response.IsSuccessStatusCode;
         }
         catch (Exception ex)
@@ -127,16 +212,18 @@ public class AnythingLlmService : IAnythingLlmService
     }
 
     // POST /api/v1/workspace/{slug}/update → cambia nombre y/o system prompt
-    public async Task<bool> UpdateWorkspaceAsync(string slug, string? newName = null, string? systemPrompt = null)
+    public async Task<bool> UpdateWorkspaceAsync(string slug, string? newName = null, string? systemPrompt = null,
+        CancellationToken ct = default)
     {
         try
         {
             var body = new Dictionary<string, string>();
-            if (newName != null)      body["name"]          = newName;
-            if (systemPrompt != null) body["openAiPrompt"]  = systemPrompt;
+            if (newName != null)      body["name"]         = newName;
+            if (systemPrompt != null) body["openAiPrompt"] = systemPrompt;
+            if (body.Count == 0) return true;
 
-            using var request = BuildJsonPost($"/api/v1/workspace/{slug}/update", body);
-            using var response = await _httpClient.SendAsync(request);
+            using var request = BuildJsonPost($"/api/v1/workspace/{Uri.EscapeDataString(slug)}/update", body);
+            using var response = await SendAsync(request, DefaultTimeout, ct);
             return response.IsSuccessStatusCode;
         }
         catch (Exception ex)
@@ -149,130 +236,62 @@ public class AnythingLlmService : IAnythingLlmService
     // ── Documentos ─────────────────────────────────────────────────────────────
 
     // POST /api/v1/document/upload — sube el archivo al almacenamiento de AnythingLLM
-    // Devuelve el documento con su `location`, que se usa en update-embeddings
-    public async Task<RagDocument?> UploadDocumentAsync(string filePath)
+    // Devuelve el documento con su `location`, que se usa en update-embeddings.
+    // Si falla lanza la excepción con el motivo que da el servidor
+    // (por ejemplo, el collector de documentos apagado).
+    public async Task<RagDocument?> UploadDocumentAsync(string filePath, CancellationToken ct = default)
     {
-        try
-        {
-            using var form = new MultipartFormDataContent();
-            await using var fileStream = File.OpenRead(filePath);
+        using var form = new MultipartFormDataContent();
+        await using var fileStream = File.OpenRead(filePath);
 
-            var fileContent = new StreamContent(fileStream);
-            fileContent.Headers.ContentType = new MediaTypeHeaderValue(GetMimeType(filePath));
-            form.Add(fileContent, "file", Path.GetFileName(filePath));
+        var fileContent = new StreamContent(fileStream);
+        fileContent.Headers.ContentType = new MediaTypeHeaderValue(GetMimeType(filePath));
+        form.Add(fileContent, "file", Path.GetFileName(filePath));
 
-            // Añadir auth header manualmente al request multipart
-            using var request = BuildRequest(HttpMethod.Post, "/api/v1/document/upload");
-            request.Content = form;
+        using var request = BuildRequest(HttpMethod.Post, "/api/v1/document/upload");
+        request.Content = form;
 
-            using var response = await _httpClient.SendAsync(request);
-            response.EnsureSuccessStatusCode();
+        using var response = await SendAsync(request, LongTimeout, ct);
+        await EnsureSuccessAsync(response, ct);
 
-            var json = await response.Content.ReadAsStringAsync();
-            var result = JsonSerializer.Deserialize<UploadResponse>(json, JsonOpts);
+        var result = await ReadJsonAsync<UploadResponse>(response, ct);
+        if (result is { Success: false })
+            throw new HttpRequestException(result.Error ?? "El servidor no pudo procesar el documento.");
 
-            var dto = result?.Documents?.FirstOrDefault();
-            return dto != null ? MapUploadedDocument(dto) : null;
-        }
-        catch (Exception ex)
-        {
-            System.Diagnostics.Debug.WriteLine($"[AnythingLlm] UploadDocument: {ex.Message}");
-            return null;
-        }
+        var dto = result?.Documents?.FirstOrDefault();
+        return dto != null ? MapUploadedDocument(dto) : null;
     }
 
-    // GET /api/v1/workspace/{slug} → devuelve los documentos vinculados al workspace
-    // AnythingLLM incluye los documentos dentro del objeto workspace
-    public async Task<List<RagDocument>> GetDocumentsInWorkspaceAsync(string slug)
+    // Documentos vinculados al workspace (vienen dentro del detalle del workspace)
+    public async Task<List<RagDocument>> GetDocumentsInWorkspaceAsync(string slug, CancellationToken ct = default)
     {
-        // Endpoint principal: en varias versiones de AnythingLLM los documentos
-        // vienen en /workspace/{slug} (anidados o en forma variable).
-        using var request = BuildRequest(HttpMethod.Get, $"/api/v1/workspace/{slug}");
-        using var response = await _httpClient.SendAsync(request);
-        response.EnsureSuccessStatusCode();
-
-        var json = await response.Content.ReadAsStringAsync();
-        var docs = ParseDocumentsFromJson(json);
-        if (docs.Count > 0) return docs;
-
-        // Fallback: algunas instalaciones exponen los documentos en endpoint dedicado.
-        using var fallbackRequest = BuildRequest(HttpMethod.Get, $"/api/v1/workspace/{slug}/documents");
-        using var fallbackResponse = await _httpClient.SendAsync(fallbackRequest);
-        if (!fallbackResponse.IsSuccessStatusCode)
-            return docs;
-
-        var fallbackJson = await fallbackResponse.Content.ReadAsStringAsync();
-        return ParseDocumentsFromJson(fallbackJson);
+        var (_, documents) = await GetWorkspaceWithDocumentsAsync(slug, ct);
+        return documents;
     }
 
-    // POST /api/v1/workspace/{slug}/update-embeddings — añade un documento al workspace
-    public async Task<bool> AddDocumentToWorkspaceAsync(string slug, string docLocation)
-    {
-        try
-        {
-            var body = new { adds = new[] { docLocation }, deletes = Array.Empty<string>() };
-            using var request = BuildJsonPost($"/api/v1/workspace/{slug}/update-embeddings", body);
-            using var response = await _httpClient.SendAsync(request);
-            return response.IsSuccessStatusCode;
-        }
-        catch (Exception ex)
-        {
-            System.Diagnostics.Debug.WriteLine($"[AnythingLlm] AddDocument: {ex.Message}");
-            return false;
-        }
-    }
+    // Añade un documento al workspace (lo embebe)
+    public Task<bool> AddDocumentToWorkspaceAsync(string slug, string docLocation, CancellationToken ct = default)
+        => PostUpdateEmbeddingsAsync(slug, new[] { docLocation }, Array.Empty<string>(), "AddDocument", ct);
 
-    // POST /api/v1/workspace/{slug}/update-embeddings — elimina un documento del workspace
-    public async Task<bool> RemoveDocumentFromWorkspaceAsync(string slug, string docLocation)
-    {
-        try
-        {
-            var body = new { adds = Array.Empty<string>(), deletes = new[] { docLocation } };
-            using var request = BuildJsonPost($"/api/v1/workspace/{slug}/update-embeddings", body);
-            using var response = await _httpClient.SendAsync(request);
-            return response.IsSuccessStatusCode;
-        }
-        catch (Exception ex)
-        {
-            System.Diagnostics.Debug.WriteLine($"[AnythingLlm] RemoveDocument: {ex.Message}");
-            return false;
-        }
-    }
+    // Quita un documento del workspace
+    public Task<bool> RemoveDocumentFromWorkspaceAsync(string slug, string docLocation, CancellationToken ct = default)
+        => PostUpdateEmbeddingsAsync(slug, Array.Empty<string>(), new[] { docLocation }, "RemoveDocument", ct);
 
-    // POST /api/v1/workspace/{slug}/update-embeddings — elimina varios documentos del workspace
-    public async Task<bool> RemoveDocumentsFromWorkspaceAsync(string slug, List<string> docLocations)
-    {
-        if (docLocations.Count == 0) return true;
+    // Quita varios documentos del workspace en una sola petición
+    public Task<bool> RemoveDocumentsFromWorkspaceAsync(string slug, List<string> docLocations, CancellationToken ct = default)
+        => docLocations.Count == 0
+            ? Task.FromResult(true)
+            : PostUpdateEmbeddingsAsync(slug, Array.Empty<string>(), docLocations, "RemoveDocuments", ct);
 
-        try
-        {
-            var body = new { adds = Array.Empty<string>(), deletes = docLocations };
-            using var request = BuildJsonPost($"/api/v1/workspace/{slug}/update-embeddings", body);
-            using var response = await _httpClient.SendAsync(request);
-            return response.IsSuccessStatusCode;
-        }
-        catch (Exception ex)
-        {
-            System.Diagnostics.Debug.WriteLine($"[AnythingLlm] RemoveDocuments: {ex.Message}");
-            return false;
-        }
-    }
-
-    // POST /api/v1/workspace/{slug}/update-embeddings — re-embebe toda la lista de documentos
-    public async Task<bool> UpdateEmbeddingsAsync(string slug, List<string> docLocations)
+    // Re-embebe los documentos. AnythingLLM NO deduplica en `adds`: si un documento
+    // ya está en el workspace se crea otra copia de sus vectores. Por eso se mandan
+    // también en `deletes` (el servidor borra primero y luego añade).
+    public Task<bool> UpdateEmbeddingsAsync(string slug, List<string> docLocations, CancellationToken ct = default)
     {
-        try
-        {
-            var body = new { adds = docLocations, deletes = Array.Empty<string>() };
-            using var request = BuildJsonPost($"/api/v1/workspace/{slug}/update-embeddings", body);
-            using var response = await _httpClient.SendAsync(request);
-            return response.IsSuccessStatusCode;
-        }
-        catch (Exception ex)
-        {
-            System.Diagnostics.Debug.WriteLine($"[AnythingLlm] UpdateEmbeddings: {ex.Message}");
-            return false;
-        }
+        var distinct = docLocations.Where(l => !string.IsNullOrWhiteSpace(l)).Distinct().ToList();
+        return distinct.Count == 0
+            ? Task.FromResult(true)
+            : PostUpdateEmbeddingsAsync(slug, distinct, distinct, "UpdateEmbeddings", ct);
     }
 
     // ── Chat ───────────────────────────────────────────────────────────────────
@@ -282,7 +301,8 @@ public class AnythingLlmService : IAnythingLlmService
     // Soporta adjuntos de imagen para modelos con capacidades de visión
     public async Task<(string Response, List<ChunkResult> Sources)> ChatAsync(
         string slug, string message, ChatMode mode,
-        string? sessionId = null, string? imageBase64 = null, string? imageMimeType = null)
+        string? sessionId = null, string? imageBase64 = null, string? imageMimeType = null,
+        CancellationToken ct = default)
     {
         // Construir array de adjuntos (vacío si no hay imagen)
         var attachments = new List<object>();
@@ -308,21 +328,15 @@ public class AnythingLlmService : IAnythingLlmService
         if (mode == ChatMode.Chat && !string.IsNullOrEmpty(sessionId))
             body["sessionId"] = sessionId;
 
-        using var request = BuildJsonPost($"/api/v1/workspace/{slug}/chat", body);
-        using var response = await _httpClient.SendAsync(request);
+        using var request = BuildJsonPost($"/api/v1/workspace/{Uri.EscapeDataString(slug)}/chat", body);
+        using var response = await SendAsync(request, LongTimeout, ct);
+        await EnsureSuccessAsync(response, ct);
 
-        if (!response.IsSuccessStatusCode)
-        {
-            var errorBody = await response.Content.ReadAsStringAsync();
-            throw new HttpRequestException($"Error {(int)response.StatusCode}: {errorBody}");
-        }
-
-        var json   = await response.Content.ReadAsStringAsync();
-        var result = JsonSerializer.Deserialize<ChatResponse>(json, JsonOpts);
+        var result = await ReadJsonAsync<ChatResponse>(response, ct);
 
         // AnythingLLM devuelve error en el campo "error" del JSON (no como HTTP error)
         if (!string.IsNullOrEmpty(result?.Error))
-            throw new Exception(result.Error);
+            throw new InvalidOperationException(result.Error);
 
         // Mapear sources → ChunkResult (puede ser null o vacío si no hay fragmentos)
         var sources = (result?.Sources ?? new List<ChatSourceDto>())
@@ -330,7 +344,7 @@ public class AnythingLlmService : IAnythingLlmService
             {
                 DocumentTitle    = s.Title    ?? "",
                 DocumentLocation = s.Url      ?? "",
-                ChunkText        = s.Chunk    ?? "",
+                ChunkText        = s.Chunk    ?? s.Text ?? "",
                 Score            = s.Score,
                 PageNumber       = ExtractPageNumber(s.Title)
             }).ToList();
@@ -338,13 +352,15 @@ public class AnythingLlmService : IAnythingLlmService
         return (result?.TextResponse ?? "", sources);
     }
 
+    // Regex compilada en tiempo de compilación para "page-N" / "página N"
+    [GeneratedRegex(@"p(?:age|ágina)[_\-\s]?(\d+)", RegexOptions.IgnoreCase)]
+    private static partial Regex PageNumberRegex();
+
     // Extrae el número de página del título si contiene "page-N" o "página N"
     private static int? ExtractPageNumber(string? title)
     {
         if (string.IsNullOrEmpty(title)) return null;
-        var m = System.Text.RegularExpressions.Regex.Match(
-            title, @"p(?:age|ágina)[_\-\s]?(\d+)",
-            System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        var m = PageNumberRegex().Match(title);
         return m.Success && int.TryParse(m.Groups[1].Value, out var n) ? n : null;
     }
 
@@ -368,41 +384,36 @@ public class AnythingLlmService : IAnythingLlmService
         CreatedAt = DateTime.UtcNow   // el upload no devuelve fecha; usamos UTC
     };
 
-    // Mapea el DTO de documento obtenido del detalle del workspace
-    // `docpath` es el identificador que AnythingLLM usa en update-embeddings
-    private static RagDocument MapWorkspaceDocument(WorkspaceDocumentDto dto) => new()
+    // Lee el detalle del workspace (objeto o array de un elemento) y sus documentos
+    private static (Workspace? Workspace, List<RagDocument> Documents) ParseWorkspaceDetail(JsonElement root)
     {
-        Id        = dto.DocId ?? dto.Id.ToString(),
-        Name      = dto.Filename ?? dto.Name ?? "",
-        Location  = dto.Docpath ?? dto.Location ?? "",   // usado para eliminaciones en update-embeddings
-        Type      = Path.GetExtension(dto.Filename ?? dto.Name ?? "").TrimStart('.').ToLowerInvariant(),
-        Pinned    = dto.Pinned,
-        CreatedAt = dto.CreatedAt ?? DateTime.MinValue
-    };
+        var ws = root;
+        if (root.ValueKind == JsonValueKind.Object && TryGetProperty(root, "workspace", out var inner))
+            ws = inner;
+        if (ws.ValueKind == JsonValueKind.Array)
+            ws = ws.EnumerateArray().FirstOrDefault();
+        if (ws.ValueKind != JsonValueKind.Object)
+            return (null, new());
 
-    // Parse tolerante a distintos shapes de JSON entre versiones de AnythingLLM.
-    private static List<RagDocument> ParseDocumentsFromJson(string json)
-    {
-        if (string.IsNullOrWhiteSpace(json)) return new();
+        var createdAt = DateTime.MinValue;
+        if (TryGetProperty(ws, "createdAt", out var createdEl) &&
+            createdEl.ValueKind == JsonValueKind.String &&
+            DateTime.TryParse(createdEl.GetString(), out var parsed))
+            createdAt = parsed;
 
-        try
+        var workspace = new Workspace
         {
-            using var doc = JsonDocument.Parse(json);
-            var root = doc.RootElement;
+            Id        = int.TryParse(GetString(ws, "id"), out var id) ? id : 0,
+            Name      = GetString(ws, "name") ?? "",
+            Slug      = GetString(ws, "slug") ?? "",
+            CreatedAt = createdAt
+        };
 
-            if (TryFindDocumentsArray(root, out var documentsArray))
-                return ParseDocumentsArray(documentsArray);
+        var documents = TryGetProperty(ws, "documents", out var docs) && docs.ValueKind == JsonValueKind.Array
+            ? ParseDocumentsArray(docs)
+            : new List<RagDocument>();
 
-            // Fallback raro: el root ya es un array de documentos.
-            if (root.ValueKind == JsonValueKind.Array)
-                return ParseDocumentsArray(root);
-        }
-        catch (Exception ex)
-        {
-            System.Diagnostics.Debug.WriteLine($"[AnythingLlm] ParseDocumentsFromJson: {ex.Message}");
-        }
-
-        return new();
+        return (workspace, documents);
     }
 
     private static List<RagDocument> ParseDocumentsArray(JsonElement documentsArray)
@@ -439,35 +450,6 @@ public class AnythingLlmService : IAnythingLlmService
         }
 
         return output;
-    }
-
-    private static bool TryFindDocumentsArray(JsonElement element, out JsonElement documentsArray)
-    {
-        if (element.ValueKind == JsonValueKind.Object)
-        {
-            if (TryGetProperty(element, "documents", out var docs) && docs.ValueKind == JsonValueKind.Array)
-            {
-                documentsArray = docs;
-                return true;
-            }
-
-            foreach (var prop in element.EnumerateObject())
-            {
-                if (TryFindDocumentsArray(prop.Value, out documentsArray))
-                    return true;
-            }
-        }
-        else if (element.ValueKind == JsonValueKind.Array)
-        {
-            foreach (var item in element.EnumerateArray())
-            {
-                if (TryFindDocumentsArray(item, out documentsArray))
-                    return true;
-            }
-        }
-
-        documentsArray = default;
-        return false;
     }
 
     private static string? GetString(JsonElement element, params string[] names)
@@ -532,29 +514,13 @@ public class AnythingLlmService : IAnythingLlmService
         public DateTime? CreatedAt { get; set; }
     }
 
-    // Detalle del workspace con documentos embebidos
-    private class WorkspaceDetailResponse { public WorkspaceDetailDto? Workspace { get; set; } }
-    private class WorkspaceDetailDto
-    {
-        public int                       Id        { get; set; }
-        public string?                   Name      { get; set; }
-        public string?                   Slug      { get; set; }
-        public List<WorkspaceDocumentDto>? Documents { get; set; }
-    }
-    private class WorkspaceDocumentDto
-    {
-        public int       Id        { get; set; }
-        public string?   DocId     { get; set; }
-        public string?   Filename  { get; set; }
-        public string?   Name      { get; set; }
-        public string?   Docpath   { get; set; }  // ruta usada en update-embeddings
-        public string?   Location  { get; set; }
-        public bool      Pinned    { get; set; }
-        public DateTime? CreatedAt { get; set; }
-    }
-
     // Upload de documentos
-    private class UploadResponse      { public List<UploadDocumentDto>? Documents { get; set; } }
+    private class UploadResponse
+    {
+        public bool?                    Success   { get; set; }
+        public string?                  Error     { get; set; }
+        public List<UploadDocumentDto>? Documents { get; set; }
+    }
     private class UploadDocumentDto
     {
         public string? Id       { get; set; }
@@ -575,6 +541,7 @@ public class AnythingLlmService : IAnythingLlmService
         public string? Title { get; set; }   // título del documento (puede contener "page-N")
         public string? Url   { get; set; }   // ubicación del documento
         public string? Chunk { get; set; }   // texto del fragmento recuperado
+        public string? Text  { get; set; }   // nombre del campo en versiones recientes
         public double  Score { get; set; }   // puntuación de relevancia (0.0 – 1.0)
     }
 }

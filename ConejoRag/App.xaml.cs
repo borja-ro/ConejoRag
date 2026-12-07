@@ -6,7 +6,6 @@ namespace ConejoRag;
 public partial class App : Application
 {
     private readonly AppSettings _settings;
-    private const string PrefApiKeyFallback = "anythingllm_apikey_fallback";
 
     public App(AppSettings settings)
     {
@@ -17,8 +16,9 @@ public partial class App : Application
         };
 
         // Cargar ajustes no sensibles de Preferences de forma síncrona
-        _settings.AnythingLlmUrl = Preferences.Get("anythingllm_url", "http://localhost:3001");
-        _settings.SystemPrompt   = Preferences.Get("anythingllm_systemprompt", "Eres un asistente útil.");
+        _settings.AnythingLlmUrl      = Preferences.Get(SettingsKeys.Url, AppSettings.DefaultUrl);
+        _settings.SystemPrompt        = Preferences.Get(SettingsKeys.SystemPrompt, AppSettings.DefaultSystemPrompt);
+        _settings.ActiveWorkspaceSlug = Preferences.Get(SettingsKeys.ActiveWorkspace, "");
 
         // Mostrar pantalla de carga mientras se termina de cargar SecureStorage
         MainPage = new StartupPage();
@@ -29,14 +29,10 @@ public partial class App : Application
     {
         try
         {
-            // Mostrar el splash alrededor de 2s y no bloquear indefinidamente.
+            // Entrar en cuanto la API key esté cargada, sin esperas artificiales.
+            // Si SecureStorage se cuelga, no bloquear más de 8 s.
             var loadTask = LoadSecureSettingsAsync();
-            var minSplashTask = Task.Delay(TimeSpan.FromSeconds(2));
-            var maxWaitTask = Task.Delay(TimeSpan.FromSeconds(8));
-
-            await Task.WhenAll(
-                minSplashTask,
-                Task.WhenAny(loadTask, maxWaitTask));
+            await Task.WhenAny(loadTask, Task.Delay(TimeSpan.FromSeconds(8)));
         }
         catch (Exception ex)
         {
@@ -53,7 +49,7 @@ public partial class App : Application
     {
         try
         {
-            var apiKey = await SecureStorage.GetAsync("anythingllm_apikey");
+            var apiKey = await SecureStorage.GetAsync(SettingsKeys.ApiKey);
             if (!string.IsNullOrEmpty(apiKey))
             {
                 _settings.AnythingLlmApiKey = apiKey;
@@ -66,10 +62,7 @@ public partial class App : Application
         }
 
         // iOS Simulator puede fallar con MissingEntitlement en SecureStorage:
-        // usar fallback en Preferences y, si tampoco existe, la clave por defecto.
-        var fallbackKey = Preferences.Get(PrefApiKeyFallback, "");
-        _settings.AnythingLlmApiKey = string.IsNullOrEmpty(fallbackKey)
-            ? AppSettings.DefaultApiKey
-            : fallbackKey;
+        // usar fallback en Preferences. Sin clave, el usuario la configura en Ajustes.
+        _settings.AnythingLlmApiKey = Preferences.Get(SettingsKeys.ApiKeyFallback, "");
     }
 }

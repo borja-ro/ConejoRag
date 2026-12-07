@@ -53,6 +53,9 @@ public partial class WorkspacesViewModel : ObservableObject
         {
             Workspaces = await _service.GetWorkspacesAsync();
             ConnectionError = "";
+
+            // Resaltar el workspace activo guardado
+            SelectedWorkspace = Workspaces.FirstOrDefault(w => w.Slug == _settings.ActiveWorkspaceSlug);
         }
         catch (Exception ex)
         {
@@ -125,7 +128,10 @@ public partial class WorkspacesViewModel : ObservableObject
 
                 // Si era el workspace activo, limpiar la selección
                 if (_settings.ActiveWorkspaceSlug == workspace.Slug)
+                {
                     _settings.ActiveWorkspaceSlug = "";
+                    Preferences.Remove(SettingsKeys.ActiveWorkspace);
+                }
             }
             else
             {
@@ -151,6 +157,7 @@ public partial class WorkspacesViewModel : ObservableObject
         if (workspace == null) return;
 
         _settings.ActiveWorkspaceSlug = workspace.Slug;
+        Preferences.Set(SettingsKeys.ActiveWorkspace, workspace.Slug);
         SelectedWorkspace = workspace;
 
         // Navegar a la pestaña de Documentos (ruta absoluta de Shell)

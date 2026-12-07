@@ -2,58 +2,55 @@ using ConejoRag.Core.Models;
 
 namespace ConejoRag.Core.Services;
 
-// Contrato del servicio que abstrae la comunicación con la API de AnythingLLM
+// Contrato del servicio que habla con la API de AnythingLLM
 public interface IAnythingLlmService
 {
-    // ── Conectividad ───────────────────────────────────────────────────────
+    // ── Conectividad ──────────────────────────────────────────────────────
 
-    // GET /api/v1/auth → verifica que la URL y API key son correctos
-    Task<bool> TestConnectionAsync();
+    // Comprueba la conexión. Si se pasan url/apiKey se usan esos valores
+    // (para probar el formulario de Ajustes sin tocar la configuración global).
+    Task<bool> TestConnectionAsync(string? url = null, string? apiKey = null, CancellationToken ct = default);
 
-    // ── Workspaces ─────────────────────────────────────────────────────────
+    // ── Workspaces ────────────────────────────────────────────────────────
 
-    // Obtiene la lista de todos los workspaces disponibles
-    Task<List<Workspace>> GetWorkspacesAsync();
+    Task<List<Workspace>> GetWorkspacesAsync(CancellationToken ct = default);
 
-    // Crea un nuevo workspace con el nombre indicado
-    Task<Workspace?> CreateWorkspaceAsync(string name);
+    // Devuelve el workspace y sus documentos en una sola petición
+    Task<(Workspace? Workspace, List<RagDocument> Documents)> GetWorkspaceWithDocumentsAsync(
+        string slug, CancellationToken ct = default);
 
-    // Elimina el workspace identificado por slug
-    Task<bool> DeleteWorkspaceAsync(string slug);
+    Task<Workspace?> CreateWorkspaceAsync(string name, CancellationToken ct = default);
 
-    // Actualiza nombre y/o system prompt del workspace
-    Task<bool> UpdateWorkspaceAsync(string slug, string? newName = null, string? systemPrompt = null);
+    Task<bool> DeleteWorkspaceAsync(string slug, CancellationToken ct = default);
 
-    // ── Documentos ─────────────────────────────────────────────────────────
+    Task<bool> UpdateWorkspaceAsync(string slug, string? newName = null, string? systemPrompt = null,
+        CancellationToken ct = default);
 
-    // Sube un archivo al almacenamiento de AnythingLLM (sin añadir al workspace todavía)
-    Task<RagDocument?> UploadDocumentAsync(string filePath);
+    // ── Documentos ────────────────────────────────────────────────────────
 
-    // Lista los documentos actualmente en el workspace
-    Task<List<RagDocument>> GetDocumentsInWorkspaceAsync(string slug);
+    // Lanza HttpRequestException con el motivo del servidor si falla
+    Task<RagDocument?> UploadDocumentAsync(string filePath, CancellationToken ct = default);
 
-    // Añade un documento al workspace por su location ("custom-documents/...")
-    Task<bool> AddDocumentToWorkspaceAsync(string slug, string docLocation);
+    Task<List<RagDocument>> GetDocumentsInWorkspaceAsync(string slug, CancellationToken ct = default);
 
-    // Elimina un documento del workspace (no lo borra del almacenamiento)
-    Task<bool> RemoveDocumentFromWorkspaceAsync(string slug, string docLocation);
+    Task<bool> AddDocumentToWorkspaceAsync(string slug, string docLocation, CancellationToken ct = default);
 
-    // Elimina varios documentos del workspace (no los borra del almacenamiento)
-    Task<bool> RemoveDocumentsFromWorkspaceAsync(string slug, List<string> docLocations);
+    Task<bool> RemoveDocumentFromWorkspaceAsync(string slug, string docLocation, CancellationToken ct = default);
 
-    // Actualiza los embeddings del workspace para la lista de documentos indicada
-    Task<bool> UpdateEmbeddingsAsync(string slug, List<string> docLocations);
+    Task<bool> RemoveDocumentsFromWorkspaceAsync(string slug, List<string> docLocations, CancellationToken ct = default);
 
-    // ── Chat ───────────────────────────────────────────────────────────────
+    // Re-indexa los documentos: los quita y los vuelve a añadir en la misma
+    // petición para no duplicar vectores en la base de datos.
+    Task<bool> UpdateEmbeddingsAsync(string slug, List<string> docLocations, CancellationToken ct = default);
 
-    // Envía un mensaje al workspace y devuelve la respuesta + chunks del RAG
-    // sessionId solo en modo Chat (nulo en modo Query)
-    // imageBase64/imageMimeType para el modo visión (modelo multimodal)
+    // ── Chat ──────────────────────────────────────────────────────────────
+
     Task<(string Response, List<ChunkResult> Sources)> ChatAsync(
         string slug,
         string message,
         ChatMode mode,
         string? sessionId = null,
         string? imageBase64 = null,
-        string? imageMimeType = null);
+        string? imageMimeType = null,
+        CancellationToken ct = default);
 }

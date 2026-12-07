@@ -30,23 +30,14 @@ public static class MauiProgram
         builder.Services.AddSingleton<AppSettings>();
 
         // ── Servicio AnythingLLM con HttpClient tipado ──────────────────────
-        // La URL base se configura desde AppSettings en el momento de creación.
-        // La API key se añade por request en AnythingLlmService.BuildRequest()
-        // para reflejar cambios sin recrear el HttpClient.
-        builder.Services.AddHttpClient<IAnythingLlmService, AnythingLlmService>((sp, client) =>
+        // AnythingLlmService construye la URL absoluta y la cabecera de auth en
+        // cada petición a partir de AppSettings, así los cambios en Ajustes se
+        // aplican sin recrear el HttpClient.
+        // Sin timeout global: el servicio aplica uno por petición (30 s normal,
+        // 5 min para chat/subida/embeddings, que con un LLM local tardan más).
+        builder.Services.AddHttpClient<IAnythingLlmService, AnythingLlmService>(client =>
         {
-            // NOTE:
-            // - The BaseAddress is only a fallback.
-            // - AnythingLlmService builds absolute RequestUri per request using the *current* AppSettings,
-            //   so changing the URL in Settings takes effect without needing to recreate HttpClient.
-            var settings = sp.GetRequiredService<AppSettings>();
-
-            if (Uri.TryCreate(settings.AnythingLlmUrl, UriKind.Absolute, out var baseUri))
-                client.BaseAddress = baseUri;
-            else
-                client.BaseAddress = new Uri("http://localhost:3001");
-
-            client.Timeout = TimeSpan.FromSeconds(60);
+            client.Timeout = Timeout.InfiniteTimeSpan;
         });
 
         // ── ViewModels (transitorio: nueva instancia por página) ────────────

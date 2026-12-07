@@ -11,15 +11,10 @@ public partial class SettingsViewModel : ObservableObject
     private readonly IAnythingLlmService _service;
     private readonly AppSettings _settings;
 
-    // Claves usadas en Preferences (configuración no sensible)
-    private const string PrefUrl          = "anythingllm_url";
-    private const string PrefSystemPrompt = "anythingllm_systemprompt";
-    private const string PrefApiKeyFallback = "anythingllm_apikey_fallback";
-
     // ── Campos del formulario ───────────────────────────────────────────────
 
     [ObservableProperty]
-    private string anythingLlmUrl = "http://localhost:3001";
+    private string anythingLlmUrl = AppSettings.DefaultUrl;
 
     // IsPassword=True en la View — no se muestra en claro
     [ObservableProperty]
@@ -27,7 +22,7 @@ public partial class SettingsViewModel : ObservableObject
 
     // System prompt que se aplica al workspace activo en AnythingLLM
     [ObservableProperty]
-    private string systemPrompt = "Eres un asistente útil.";
+    private string systemPrompt = AppSettings.DefaultSystemPrompt;
 
     // Lista de workspaces disponibles para el Picker
     [ObservableProperty]
@@ -81,8 +76,8 @@ public partial class SettingsViewModel : ObservableObject
         try
         {
             // Configuración no sensible → Preferences
-            AnythingLlmUrl = Preferences.Get(PrefUrl, "http://localhost:3001");
-            SystemPrompt   = Preferences.Get(PrefSystemPrompt, "Eres un asistente útil.");
+            AnythingLlmUrl = Preferences.Get(SettingsKeys.Url, AppSettings.DefaultUrl);
+            SystemPrompt   = Preferences.Get(SettingsKeys.SystemPrompt, AppSettings.DefaultSystemPrompt);
 
             ApiKey = await ReadApiKeyAsync();
 
@@ -126,8 +121,9 @@ public partial class SettingsViewModel : ObservableObject
         try
         {
             // ① Guardar URL y system prompt en Preferences
-            Preferences.Set(PrefUrl,          AnythingLlmUrl);
-            Preferences.Set(PrefSystemPrompt, SystemPrompt);
+            var promptChanged = SystemPrompt != _settings.SystemPrompt;
+            Preferences.Set(SettingsKeys.Url,          AnythingLlmUrl);
+            Preferences.Set(SettingsKeys.SystemPrompt, SystemPrompt);
 
             // ② Actualizar el singleton AppSettings para que todos los servicios
             //    vean los nuevos valores de inmediato (sin reiniciar la app)
@@ -139,18 +135,29 @@ public partial class SettingsViewModel : ObservableObject
             // (MissingEntitlement), guardar en Preferences como fallback.
             await WriteApiKeyAsync(ApiKey);
 
-            if (ActiveWorkspace != null)
-                _settings.ActiveWorkspaceSlug = ActiveWorkspace.Slug;
-
-            // ④ Propagar el system prompt al workspace activo en AnythingLLM
-            if (!string.IsNullOrEmpty(_settings.ActiveWorkspaceSlug))
+            var workspaceChanged = false;
+            if (ActiveWorkspace != null && ActiveWorkspace.Slug != _settings.ActiveWorkspaceSlug)
             {
-                await _service.UpdateWorkspaceAsync(
+                _settings.ActiveWorkspaceSlug = ActiveWorkspace.Slug;
+                Preferences.Set(SettingsKeys.ActiveWorkspace, ActiveWorkspace.Slug);
+                workspaceChanged = true;
+            }
+
+            // ④ Propagar el system prompt al workspace activo en AnythingLLM,
+            //    solo si cambió el prompt o el workspace (evita escrituras inútiles)
+            var promptOk = true;
+            if ((promptChanged || workspaceChanged) && !string.IsNullOrEmpty(_settings.ActiveWorkspaceSlug))
+            {
+                promptOk = await _service.UpdateWorkspaceAsync(
                     _settings.ActiveWorkspaceSlug,
                     systemPrompt: SystemPrompt);
             }
 
-            await Shell.Current.DisplayAlert("Guardado", "Ajustes guardados correctamente.", "OK");
+            await Shell.Current.DisplayAlert("Guardado",
+                promptOk
+                    ? "Ajustes guardados correctamente."
+                    : "Ajustes guardados, pero no se pudo aplicar el system prompt al workspace en AnythingLLM.",
+                "OK");
         }
         catch (Exception ex)
         {
@@ -171,18 +178,11 @@ public partial class SettingsViewModel : ObservableObject
         ConnectionStatus = "Probando conexión…";
         ConnectionOk     = false;
 
-        // Guardar valores actuales de AppSettings para restaurarlos después si el
-        // usuario decide no guardar los cambios del formulario
-        var urlOriginal    = _settings.AnythingLlmUrl;
-        var apiKeyOriginal = _settings.AnythingLlmApiKey;
-
         try
         {
-            // Aplicar temporalmente los valores del formulario para el test
-            _settings.AnythingLlmUrl    = AnythingLlmUrl;
-            _settings.AnythingLlmApiKey = ApiKey;
-
-            bool ok = await _service.TestConnectionAsync();
+            // Probar los valores del formulario sin modificar AppSettings:
+            // así otras peticiones en curso siguen usando la configuración guardada
+            bool ok = await _service.TestConnectionAsync(AnythingLlmUrl, ApiKey);
 
             ConnectionOk     = ok;
             ConnectionStatus = ok
@@ -196,10 +196,6 @@ public partial class SettingsViewModel : ObservableObject
         }
         finally
         {
-            // Restaurar valores originales (el test no guarda permanentemente)
-            _settings.AnythingLlmUrl    = urlOriginal;
-            _settings.AnythingLlmApiKey = apiKeyOriginal;
-
             IsTesting = false;
         }
     }
@@ -208,7 +204,7 @@ public partial class SettingsViewModel : ObservableObject
     {
         try
         {
-            var key = await SecureStorage.GetAsync("anythingllm_apikey");
+            var key = await SecureStorage.GetAsync(SettingsKeys.ApiKey);
             if (!string.IsNullOrEmpty(key))
                 return key;
         }
@@ -217,16 +213,15 @@ public partial class SettingsViewModel : ObservableObject
             System.Diagnostics.Debug.WriteLine($"[Settings] SecureStorage.GetAsync: {ex.Message}");
         }
 
-        var fallback = Preferences.Get(PrefApiKeyFallback, "");
-        return string.IsNullOrEmpty(fallback) ? AppSettings.DefaultApiKey : fallback;
+        return Preferences.Get(SettingsKeys.ApiKeyFallback, "");
     }
 
     private static async Task WriteApiKeyAsync(string apiKey)
     {
         try
         {
-            await SecureStorage.SetAsync("anythingllm_apikey", apiKey);
-            Preferences.Remove(PrefApiKeyFallback);
+            await SecureStorage.SetAsync(SettingsKeys.ApiKey, apiKey);
+            Preferences.Remove(SettingsKeys.ApiKeyFallback);
             return;
         }
         catch (Exception ex)
@@ -234,6 +229,6 @@ public partial class SettingsViewModel : ObservableObject
             System.Diagnostics.Debug.WriteLine($"[Settings] SecureStorage.SetAsync: {ex.Message}");
         }
 
-        Preferences.Set(PrefApiKeyFallback, apiKey);
+        Preferences.Set(SettingsKeys.ApiKeyFallback, apiKey);
     }
 }

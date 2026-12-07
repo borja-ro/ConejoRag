@@ -204,6 +204,13 @@
                     <ActivityIndicator IsRunning="{Binding IsLoading}"
                                        WidthRequest="18" HeightRequest="18"/>
                     <Label Text="Pensando…" FontSize="14" VerticalOptions="Center" TextColor="Gray"/>
+                    <Button Text="Cancelar"
+                            FontSize="13"
+                            Padding="10,0"
+                            HeightRequest="30"
+                            BackgroundColor="Transparent"
+                            TextColor="#3F51B5"
+                            Command="{Binding SendMessageCancelCommand}"/>
                 </HorizontalStackLayout>
             </Border>
 

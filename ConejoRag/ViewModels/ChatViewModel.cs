@@ -10,6 +10,9 @@ namespace ConejoRag.ViewModels;
 // ViewModel de la pantalla de chat
 public partial class ChatViewModel : ObservableObject
 {
+    // Tamaño máximo de imagen adjunta. En base64 ocupa ~33 % más en la petición.
+    private const long MaxImageBytes = 5 * 1024 * 1024;
+
     private readonly IAnythingLlmService _service;
     private readonly AppSettings _settings;
 
@@ -69,6 +72,10 @@ public partial class ChatViewModel : ObservableObject
         _settings = settings;
     }
 
+    // Llamado desde ChatPage.OnAppearing: el workspace activo puede haber
+    // cambiado en otra pestaña mientras esta página seguía viva
+    public void RefreshWorkspace() => OnPropertyChanged(nameof(WorkspaceSlug));
+
     // Propagaciones de cambio para propiedades calculadas
     partial void OnPendingImageBase64Changed(string? value) => OnPropertyChanged(nameof(HasPendingImage));
     partial void OnModeChanged(ChatMode value)
@@ -79,8 +86,9 @@ public partial class ChatViewModel : ObservableObject
 
     // ── Enviar mensaje ──────────────────────────────────────────────────────
 
-    [RelayCommand]
-    private async Task SendMessageAsync()
+    // IncludeCancelCommand genera SendMessageCancelCommand (botón «Cancelar»)
+    [RelayCommand(IncludeCancelCommand = true)]
+    private async Task SendMessageAsync(CancellationToken ct)
     {
         var input = CurrentInput.Trim();
         if (string.IsNullOrEmpty(input) && PendingImageBase64 == null) return;
@@ -98,12 +106,15 @@ public partial class ChatViewModel : ObservableObject
         var imageMimeType  = PendingImageMimeType;
         var displayContent = string.IsNullOrEmpty(input) ? "[Imagen adjunta]" : input;
 
-        // Añadir mensaje del usuario al historial visual
+        // Añadir mensaje del usuario al historial visual.
+        // No se guarda el base64 de la imagen en el historial: solo se envía una vez
+        // y mantenerlo en memoria por cada mensaje hace crecer el consumo sin uso.
         Messages.Add(new ChatMessage
         {
-            Role                = "user",
-            Content             = displayContent,
-            AttachedImageBase64 = imageBase64
+            Role    = "user",
+            Content = imageBase64 != null && !string.IsNullOrEmpty(input)
+                ? $"{displayContent}\n[Imagen adjunta]"
+                : displayContent
         });
 
         // Limpiar campo de texto e imagen adjunta
@@ -119,13 +130,22 @@ public partial class ChatViewModel : ObservableObject
                 Mode,
                 sessionId:     Mode == ChatMode.Chat ? SessionId : null,
                 imageBase64:   imageBase64,
-                imageMimeType: imageMimeType);
+                imageMimeType: imageMimeType,
+                ct:            ct);
 
             Messages.Add(new ChatMessage
             {
                 Role    = "assistant",
                 Content = response,
                 Sources = sources
+            });
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            Messages.Add(new ChatMessage
+            {
+                Role    = "assistant",
+                Content = "⏹ Respuesta cancelada."
             });
         }
         catch (Exception ex)
@@ -169,8 +189,21 @@ public partial class ChatViewModel : ObservableObject
             if (result == null) return;
 
             using var stream = await result.OpenReadAsync();
-            using var ms     = new MemoryStream();
+            if (stream.CanSeek && stream.Length > MaxImageBytes)
+            {
+                await Shell.Current.DisplayAlert("Imagen demasiado grande",
+                    $"El máximo es {MaxImageBytes / (1024 * 1024)} MB.", "OK");
+                return;
+            }
+
+            using var ms = new MemoryStream();
             await stream.CopyToAsync(ms);
+            if (ms.Length > MaxImageBytes)
+            {
+                await Shell.Current.DisplayAlert("Imagen demasiado grande",
+                    $"El máximo es {MaxImageBytes / (1024 * 1024)} MB.", "OK");
+                return;
+            }
 
             PendingImageBase64    = Convert.ToBase64String(ms.ToArray());
             PendingImageMimeType  = result.ContentType ?? "image/jpeg";
