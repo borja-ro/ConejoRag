@@ -3,7 +3,6 @@ using ConejoRag.Core.Services;
 using ConejoRag.ViewModels;
 using ConejoRag.Views;
 using Microsoft.Extensions.Logging;
-using MudBlazor.Services;
 
 namespace ConejoRag;
 
@@ -18,12 +17,6 @@ public static class MauiProgram
             {
                 fonts.AddFont("OpenSans-Regular.ttf", "OpenSansRegular");
             });
-
-        // Activar soporte Blazor Hybrid
-        builder.Services.AddMauiBlazorWebView();
-
-        // MudBlazor: snackbar, dialogs, popups
-        builder.Services.AddMudServices();
 
         // ── Configuración de la aplicación ─────────────────────────────────
         // AppSettings como singleton: una única instancia compartida por toda la app
@@ -51,10 +44,8 @@ public static class MauiProgram
         builder.Services.AddTransient<DocumentsPage>();
         builder.Services.AddTransient<ChatPage>();
         builder.Services.AddTransient<SettingsPage>();
-        builder.Services.AddTransient<MainPage>();
 
 #if DEBUG
-        builder.Services.AddBlazorWebViewDeveloperTools();
         builder.Logging.AddDebug();
 #endif
 

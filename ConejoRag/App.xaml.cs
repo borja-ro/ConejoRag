@@ -19,13 +19,18 @@ public partial class App : Application
         _settings.AnythingLlmUrl      = Preferences.Get(SettingsKeys.Url, AppSettings.DefaultUrl);
         _settings.SystemPrompt        = Preferences.Get(SettingsKeys.SystemPrompt, AppSettings.DefaultSystemPrompt);
         _settings.ActiveWorkspaceSlug = Preferences.Get(SettingsKeys.ActiveWorkspace, "");
-
-        // Mostrar pantalla de carga mientras se termina de cargar SecureStorage
-        MainPage = new StartupPage();
-        _ = InitializeAsync();
     }
 
-    private async Task InitializeAsync()
+    // .NET 9+: la página raíz se asigna a la ventana (Application.MainPage está obsoleto).
+    // Se muestra la pantalla de carga mientras se termina de cargar SecureStorage.
+    protected override Window CreateWindow(IActivationState? activationState)
+    {
+        var window = new Window(new StartupPage());
+        _ = InitializeAsync(window);
+        return window;
+    }
+
+    private async Task InitializeAsync(Window window)
     {
         try
         {
@@ -40,7 +45,7 @@ public partial class App : Application
         }
         finally
         {
-            await MainThread.InvokeOnMainThreadAsync(() => MainPage = new AppShell());
+            await MainThread.InvokeOnMainThreadAsync(() => window.Page = new AppShell());
         }
     }
 

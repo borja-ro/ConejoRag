@@ -96,7 +96,7 @@ public partial class ChatViewModel : ObservableObject
         var slug = _settings.ActiveWorkspaceSlug;
         if (string.IsNullOrEmpty(slug))
         {
-            await Shell.Current.DisplayAlert(
+            await Shell.Current.DisplayAlertAsync(
                 "Sin workspace", "Selecciona un workspace en la pestaña Workspaces.", "OK");
             return;
         }
@@ -191,7 +191,7 @@ public partial class ChatViewModel : ObservableObject
             using var stream = await result.OpenReadAsync();
             if (stream.CanSeek && stream.Length > MaxImageBytes)
             {
-                await Shell.Current.DisplayAlert("Imagen demasiado grande",
+                await Shell.Current.DisplayAlertAsync("Imagen demasiado grande",
                     $"El máximo es {MaxImageBytes / (1024 * 1024)} MB.", "OK");
                 return;
             }
@@ -200,7 +200,7 @@ public partial class ChatViewModel : ObservableObject
             await stream.CopyToAsync(ms);
             if (ms.Length > MaxImageBytes)
             {
-                await Shell.Current.DisplayAlert("Imagen demasiado grande",
+                await Shell.Current.DisplayAlertAsync("Imagen demasiado grande",
                     $"El máximo es {MaxImageBytes / (1024 * 1024)} MB.", "OK");
                 return;
             }
@@ -211,7 +211,7 @@ public partial class ChatViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            await Shell.Current.DisplayAlert("Error", $"No se pudo adjuntar la imagen:\n{ex.Message}", "OK");
+            await Shell.Current.DisplayAlertAsync("Error", $"No se pudo adjuntar la imagen:\n{ex.Message}", "OK");
         }
     }
 
